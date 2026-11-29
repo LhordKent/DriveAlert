@@ -124,6 +124,7 @@ class FirestoreUserProfileRepository(
         val middleName = profile.middleName.orEmpty().trim()
         val lastName = profile.lastName.trim()
         val phoneNumber = profile.phoneNumber.orEmpty().trim()
+        val suffix = profile.suffix?.trim()
         require(firstName.isNotBlank()) { "First name is required." }
         require(lastName.isNotBlank()) { "Last name is required." }
 
@@ -140,19 +141,19 @@ class FirestoreUserProfileRepository(
 
             transaction.update(
                 userReference,
-                mapOf(
-                    "firstName" to firstName,
-                    "middleName" to middleName,
-                    "lastName" to lastName,
-                    "phoneNumber" to phoneNumber,
-                ),
+                buildMap<String, Any> {
+                    put("firstName", firstName)
+                    put("middleName", middleName)
+                    put("lastName", lastName)
+                    put("phoneNumber", phoneNumber)
+                    if (suffix != null) {
+                        put("suffix", if (suffix.isEmpty()) FieldValue.delete() else suffix)
+                    }
+                },
             )
             if (codeReference != null && codeSnapshot?.exists() == true) {
-                transaction.update(codeReference, "displayName", profile.copy(
-                    firstName = firstName,
-                    middleName = middleName,
-                    lastName = lastName,
-                ).fullName(userSnapshot.getString("suffix")))
+                val displayName = formatProfileName(firstName, middleName, lastName, suffix ?: userSnapshot.getString("suffix"))
+                transaction.update(codeReference, "displayName", displayName)
             }
         }.await()
     }

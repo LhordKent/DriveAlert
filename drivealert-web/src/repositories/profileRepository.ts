@@ -1,4 +1,5 @@
 import {
+  deleteField,
   doc,
   onSnapshot,
   runTransaction,
@@ -73,7 +74,7 @@ export const profileRepository = {
     throw new PortalError('conflict', 'A unique connection code could not be created. Please try again.')
   },
 
-  async update(uid: string, input: { firstName: string; middleName: string; lastName: string; phoneNumber: string }): Promise<void> {
+  async update(uid: string, input: { firstName: string; middleName: string; lastName: string; phoneNumber: string; suffix?: string }): Promise<void> {
     const phoneNumber = requiredPhoneNumberSchema.safeParse(input.phoneNumber)
     if (!phoneNumber.success) throw new PortalError('invalid-data', phoneNumber.error.issues[0].message)
 
@@ -87,14 +88,21 @@ export const profileRepository = {
         const firstName = input.firstName.trim()
         const middleName = input.middleName.trim()
         const lastName = input.lastName.trim()
+        const suffix = input.suffix?.trim()
         if (!firstName || !lastName) throw new PortalError('invalid-data', 'First name and last name are required.')
 
         const codeRef = profile.connectionCode ? doc(firestore, 'connectionCodes', profile.connectionCode) : null
         const codeSnapshot = codeRef ? await transaction.get(codeRef) : null
 
-        transaction.update(profileRef, { firstName, middleName, lastName, phoneNumber: phoneNumber.data })
+        transaction.update(profileRef, {
+          firstName,
+          middleName,
+          lastName,
+          phoneNumber: phoneNumber.data,
+          ...(suffix === undefined ? {} : { suffix: suffix || deleteField() }),
+        })
         if (codeRef && codeSnapshot?.exists()) {
-          transaction.update(codeRef, { displayName: fullName({ firstName, middleName, lastName, suffix: profile.suffix }) })
+          transaction.update(codeRef, { displayName: fullName({ firstName, middleName, lastName, suffix: suffix ?? profile.suffix }) })
         }
       })
     } catch (error) {

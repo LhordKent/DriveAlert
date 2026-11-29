@@ -22,7 +22,7 @@ export function DriverCard({ connection, details, recordState, onDisconnect }: {
         <div><dt className="text-xs font-medium text-muted">Shared activity</dt><dd className="mt-1 text-sm text-secondary">{recordState?.status === 'loading' ? 'Loading records…' : latest ? `${recordState?.records.length ?? 0} records, latest received ${formatRelativeTime(latest.uploadedAt ?? latest.periodStartedAt)}` : 'No shared records yet'}</dd></div>
       </dl>
       <div className="mt-4 flex flex-col gap-2 sm:flex-row">
-        <Link to={`/drivers/${encodeURIComponent(connection.driverUserId)}`} className="inline-flex min-h-12 flex-1 items-center justify-center gap-2 rounded-control bg-signal px-4 text-sm font-semibold text-ink hover:bg-signal-pressed">View records<ChevronRight className="size-4" aria-hidden="true" /></Link>
+        <Link to={`/drivers/${encodeURIComponent(connection.driverUserId)}`} className="inline-flex min-h-12 flex-1 items-center justify-center gap-2 rounded-control bg-action px-4 text-sm font-semibold text-on-action hover:bg-action-pressed">View records<ChevronRight className="size-4" aria-hidden="true" /></Link>
         <button type="button" onClick={onDisconnect} className="inline-flex min-h-12 items-center justify-center rounded-control border border-border px-4 text-sm font-semibold text-secondary hover:bg-strong hover:text-primary">Disconnect</button>
       </div>
     </article>

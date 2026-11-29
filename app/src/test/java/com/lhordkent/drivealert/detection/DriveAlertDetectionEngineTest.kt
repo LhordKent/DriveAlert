@@ -4,12 +4,45 @@ import com.lhordkent.drivealert.detection.model.FaceObservation
 import com.lhordkent.drivealert.detection.model.RegionalVisibility
 import com.lhordkent.drivealert.detection.model.SignType
 import com.lhordkent.drivealert.detection.model.TemporalState
+import com.lhordkent.drivealert.monitoring.LightingChannelAvailability
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class DriveAlertDetectionEngineTest {
+    @Test fun `a shaded eye withholds closure while the mouth and head still report signs`() {
+        val engine = calibratedEngine()
+        val events = (0L..3_000L step 200).flatMap { time ->
+            val result = engine.process(
+                face(time, ear = 0.10, mar = 0.90, pitch = 30.0),
+                lightingAvailability = LightingChannelAvailability(eyes = false),
+            )
+            assertEquals(TemporalState.UNAVAILABLE, result.eye.state)
+            result.events
+        }
+        assertEquals(setOf(SignType.YAWNING, SignType.HEAD_NODDING), events.map { it.type }.toSet())
+    }
+
+    @Test fun `regional lighting preserves the two sign minimum and excludes dark calibration readings`() {
+        val engine = calibratedEngine()
+        val blocked = engine.process(
+            face(0, ear = 0.10, mar = 0.90, pitch = 30.0),
+            lightingAvailability = LightingChannelAvailability(eyes = false, mouth = false),
+        )
+        assertEquals(TemporalState.UNAVAILABLE, blocked.head.state)
+        engine.startCalibration()
+        engine.beginCalibrationPhase()
+        for (time in 200L..5_200L step 200) {
+            engine.process(
+                face(time, ear = 0.40, mar = 0.10, pitch = 4.0),
+                lightingAvailability = LightingChannelAvailability(mouth = false),
+            )
+        }
+        assertEquals(0L, engine.calibrationProgress().validDurationMs)
+        assertEquals(0, engine.calibrationProgress().validSampleCount)
+    }
+
     @Test fun `closed eye alert keeps its schedule through larger tracked head movements`() {
         val selector = com.lhordkent.drivealert.detection.face.DriverFaceSelector()
         val engine = calibratedEngine()

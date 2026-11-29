@@ -102,6 +102,7 @@ class PostAuthFlowTest {
 
     @Test
     fun monitoringPreviewCanPresentEveryLiveWarningStage() {
+        val darkTheme = mutableStateOf(true)
         val monitoring = mutableStateOf(
             ActiveMonitoringState(
                 isActive = true,
@@ -112,19 +113,25 @@ class PostAuthFlowTest {
             ),
         )
         composeRule.setContent {
-            DriveAlertTheme {
+            DriveAlertTheme(darkTheme = darkTheme.value) {
                 MonitoringPreviewScreen(MonitoringScenario.NORMAL, monitoring.value, {})
             }
         }
 
-        composeRule.onNodeWithText("Warning Stage 1").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithText("3").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithText("Yawning").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithText("Onboard speaker delivery pending", substring = true).performScrollTo().assertIsDisplayed()
-        composeRule.runOnIdle { monitoring.value = monitoring.value.copy(currentStage = WarningStage.STAGE_2) }
-        composeRule.onNodeWithText("fixed rest advisory", substring = true).performScrollTo().assertIsDisplayed()
-        composeRule.runOnIdle { monitoring.value = monitoring.value.copy(currentStage = WarningStage.STAGE_3) }
-        composeRule.onNodeWithText("Maximum Driver warning", substring = true).performScrollTo().assertIsDisplayed()
+        for (dark in listOf(true, false)) {
+            composeRule.runOnIdle {
+                darkTheme.value = dark
+                monitoring.value = monitoring.value.copy(currentStage = WarningStage.STAGE_1)
+            }
+            composeRule.onNodeWithText("Warning Stage 1").performScrollTo().assertIsDisplayed()
+            composeRule.onNodeWithText("3").performScrollTo().assertIsDisplayed()
+            composeRule.onNodeWithText("Yawning").performScrollTo().assertIsDisplayed()
+            composeRule.onNodeWithText("Onboard speaker delivery pending", substring = true).performScrollTo().assertIsDisplayed()
+            composeRule.runOnIdle { monitoring.value = monitoring.value.copy(currentStage = WarningStage.STAGE_2) }
+            composeRule.onNodeWithText("fixed rest advisory", substring = true).performScrollTo().assertIsDisplayed()
+            composeRule.runOnIdle { monitoring.value = monitoring.value.copy(currentStage = WarningStage.STAGE_3) }
+            composeRule.onNodeWithText("Maximum Driver warning", substring = true).performScrollTo().assertIsDisplayed()
+        }
     }
 
     @Test

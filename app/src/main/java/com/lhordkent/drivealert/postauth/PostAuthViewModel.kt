@@ -152,14 +152,15 @@ class PostAuthViewModel(
         }
     }
 
-    fun updateProfile(firstName: String, middleName: String, lastName: String, phoneNumber: String) {
+    fun updateProfile(input: UserProfileUpdate) {
         val userId = boundProfileUserId ?: return
         val repository = userProfileRepository ?: return
-        val update = UserProfileUpdate(
-            firstName = firstName.trim(),
-            middleName = middleName.trim().takeIf(String::isNotBlank),
-            lastName = lastName.trim(),
-            phoneNumber = phoneNumber.trim(),
+        val update = input.copy(
+            firstName = input.firstName.trim(),
+            middleName = input.middleName?.trim()?.takeIf(String::isNotBlank),
+            lastName = input.lastName.trim(),
+            phoneNumber = input.phoneNumber.orEmpty().trim(),
+            suffix = input.suffix?.trim(),
         )
         if (update.firstName.isBlank() || update.lastName.isBlank()) {
             state = state.copy(
@@ -168,7 +169,7 @@ class PostAuthViewModel(
             )
             return
         }
-        AuthValidation.phoneError(phoneNumber)?.let { error ->
+        AuthValidation.phoneError(update.phoneNumber.orEmpty())?.let { error ->
             state = state.copy(
                 profileUpdateSuccessMessage = null,
                 profileUpdateErrorMessage = error,
@@ -184,11 +185,13 @@ class PostAuthViewModel(
         viewModelScope.launch {
             runCatching { repository.update(userId, update) }
                 .onSuccess {
+                    val suffix = (update.suffix ?: state.profileSuffix)?.takeIf(String::isNotBlank)
                     state = state.copy(
-                        profileDisplayName = update.fullName(state.profileSuffix),
+                        profileDisplayName = update.fullName(suffix),
                         profileFirstName = update.firstName,
                         profileMiddleName = update.middleName.orEmpty(),
                         profileLastName = update.lastName,
+                        profileSuffix = suffix,
                         profilePhoneNumber = update.phoneNumber.orEmpty(),
                         isProfileUpdating = false,
                         profileUpdateSuccessMessage = "Profile updated.",

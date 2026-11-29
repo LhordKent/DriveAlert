@@ -7,6 +7,8 @@ import android.os.Build
 import android.provider.Settings
 import androidx.core.content.ContextCompat
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -14,6 +16,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
@@ -40,6 +43,7 @@ import androidx.compose.ui.unit.dp
 import com.lhordkent.drivealert.BuildConfig
 import com.lhordkent.drivealert.auth.AuthValidation
 import com.lhordkent.drivealert.data.connection.ConnectionCode
+import com.lhordkent.drivealert.data.profile.UserProfileUpdate
 import com.lhordkent.drivealert.monitoring.WarningDeliveryStatus
 import com.lhordkent.drivealert.postauth.NotificationPreferences
 import com.lhordkent.drivealert.postauth.PreferredVolume
@@ -50,6 +54,7 @@ import com.lhordkent.drivealert.ui.auth.AuthTextField
 import com.lhordkent.drivealert.ui.theme.Border
 import com.lhordkent.drivealert.ui.theme.DriveRed
 import com.lhordkent.drivealert.ui.theme.DriveRedSoft
+import com.lhordkent.drivealert.ui.theme.LocalAppearance
 import com.lhordkent.drivealert.ui.theme.Success
 import com.lhordkent.drivealert.ui.theme.TextMuted
 import com.lhordkent.drivealert.ui.theme.TextPrimary
@@ -83,6 +88,27 @@ fun SettingsScreen(
     Spacer(Modifier.height(22.dp))
     SectionTitle("Account and preferences")
     SettingsRow("Account", onAccount, supportingText = "Name and signed-in email")
+    val appearance = LocalAppearance.current
+    appearance.onChange?.let { onChange ->
+        Text("Appearance", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
+        Row(
+            Modifier.fillMaxWidth().selectableGroup(),
+            horizontalArrangement = Arrangement.spacedBy(20.dp),
+        ) {
+            for ((label, dark) in listOf("Light" to false, "Dark" to true)) {
+                Row(
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .selectable(appearance.darkTheme == dark, role = Role.RadioButton, onClick = { onChange(dark) }),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    RadioButton(selected = appearance.darkTheme == dark, onClick = null)
+                    Text(label, color = TextPrimary)
+                }
+            }
+        }
+    }
     if (isDriver) SettingsRow("Setup & Device", onSetupDevice, supportingText = "Connection, camera alignment, and notification readiness")
     if (isDriver) SettingsRow("Subscriptions & Drivers", onSubscriptions, supportingText = "Demo subscriptions, additional drivers, and device invitations")
     if (isDriver) SettingsRow("Monitoring Activity", onMonitoringActivity, supportingText = "Current monitoring status and detected signs")
@@ -110,6 +136,7 @@ fun AccountScreen(
     firstName: String,
     middleName: String,
     lastName: String,
+    suffix: String,
     phoneNumber: String,
     displayName: String,
     email: String,
@@ -118,7 +145,7 @@ fun AccountScreen(
     isProfileUpdating: Boolean,
     profileUpdateSuccessMessage: String?,
     profileUpdateErrorMessage: String?,
-    onUpdateProfile: (String, String, String, String) -> Unit,
+    onUpdateProfile: (UserProfileUpdate) -> Unit,
     onBack: () -> Unit,
 ) {
     val clipboard = LocalClipboardManager.current
@@ -128,15 +155,17 @@ fun AccountScreen(
     var draftFirstName by rememberSaveable { mutableStateOf(firstName) }
     var draftMiddleName by rememberSaveable { mutableStateOf(middleName) }
     var draftLastName by rememberSaveable { mutableStateOf(lastName) }
+    var draftSuffix by rememberSaveable { mutableStateOf(suffix) }
     var draftPhoneNumber by rememberSaveable { mutableStateOf(phoneNumber) }
     var attemptedSave by rememberSaveable { mutableStateOf(false) }
     val formattedCode = ConnectionCode.format(connectionCode)
 
-    LaunchedEffect(firstName, middleName, lastName, phoneNumber, editing) {
+    LaunchedEffect(firstName, middleName, lastName, suffix, phoneNumber, editing) {
         if (!editing) {
             draftFirstName = firstName
             draftMiddleName = middleName
             draftLastName = lastName
+            draftSuffix = suffix
             draftPhoneNumber = phoneNumber
         }
     }
@@ -174,6 +203,13 @@ fun AccountScreen(
             )
             Spacer(Modifier.height(12.dp))
             AuthTextField(
+                value = draftSuffix,
+                onValueChange = { draftSuffix = it },
+                label = "Suffix (optional)",
+                enabled = !isProfileUpdating,
+            )
+            Spacer(Modifier.height(12.dp))
+            AuthTextField(
                 value = draftPhoneNumber,
                 onValueChange = { draftPhoneNumber = it },
                 label = "Phone number",
@@ -195,6 +231,7 @@ fun AccountScreen(
                         draftFirstName = firstName
                         draftMiddleName = middleName
                         draftLastName = lastName
+                        draftSuffix = suffix
                         draftPhoneNumber = phoneNumber
                         attemptedSave = false
                         editing = false
@@ -209,7 +246,15 @@ fun AccountScreen(
                         if (draftFirstName.isNotBlank() && draftLastName.isNotBlank() &&
                             AuthValidation.phoneError(draftPhoneNumber) == null
                         ) {
-                            onUpdateProfile(draftFirstName, draftMiddleName, draftLastName, draftPhoneNumber)
+                            onUpdateProfile(
+                                UserProfileUpdate(
+                                    firstName = draftFirstName,
+                                    middleName = draftMiddleName,
+                                    lastName = draftLastName,
+                                    phoneNumber = draftPhoneNumber,
+                                    suffix = draftSuffix,
+                                ),
+                            )
                         }
                     },
                     modifier = Modifier.weight(1f),

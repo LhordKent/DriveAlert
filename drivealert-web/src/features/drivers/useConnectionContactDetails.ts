@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useAuth } from '../../app/providers/authContext'
+import { notificationWorkerOrigin } from '../../lib/notificationWorker'
 import type { TrustedContactConnection } from '../../models/domain'
 
 export interface ConnectionContactDetails {
@@ -9,10 +10,6 @@ export interface ConnectionContactDetails {
 
 type DetailRow = ConnectionContactDetails & { connectionId: string }
 const emptyDetails: ReadonlyMap<string, ConnectionContactDetails> = new Map()
-const workerOrigin = import.meta.env.VITE_NOTIFICATION_WORKER_URL ||
-  (import.meta.env.VITE_USE_FIREBASE_EMULATORS === 'true' || import.meta.env.MODE === 'test'
-    ? 'http://127.0.0.1:8787'
-    : 'https://drivealert-notifications.drivealert-notification-worker.workers.dev')
 
 export function useConnectionContactDetails(connections: TrustedContactConnection[]) {
   const { user } = useAuth()
@@ -40,7 +37,7 @@ export function useConnectionContactDetails(connections: TrustedContactConnectio
         const details = new Map<string, ConnectionContactDetails>()
         for (let start = 0; start < ids.length; start += 20) {
           const batch = ids.slice(start, start + 20)
-          const response = await fetch(new URL('/v1/connection-contact-details', workerOrigin), {
+          const response = await fetch(new URL('/v1/connection-contact-details', notificationWorkerOrigin), {
             method: 'POST',
             headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
             body: JSON.stringify({ connectionIds: batch }),

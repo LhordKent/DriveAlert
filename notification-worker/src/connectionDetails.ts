@@ -7,7 +7,7 @@ const MAX_CONNECTIONS = 20
 const DOCUMENT_ID = /^[A-Za-z0-9_-]{1,260}$/
 const USER_ID = /^[A-Za-z0-9_-]{1,128}$/
 const DEVICE_ACCESS_ID = /^([A-F0-9]{12})__([A-Za-z0-9_-]{1,128})$/
-const WEB_ORIGINS = new Set(['https://drivealert.web.app', 'https://drivealert.firebaseapp.com'])
+export const DRIVEALERT_WEB_ORIGINS = new Set(['https://drivealert.web.app', 'https://drivealert.firebaseapp.com'])
 
 type Fields = Record<string, { stringValue?: string; timestampValue?: string } | undefined>
 type Document = { name: string; fields?: Fields }
@@ -95,7 +95,7 @@ export async function connectionDetailsRequest(
 ): Promise<Response> {
   const origin = request.headers.get('origin')
   const headers = new Headers({ 'cache-control': 'no-store', vary: 'Origin' })
-  if (origin && !WEB_ORIGINS.has(origin)) {
+  if (origin && !DRIVEALERT_WEB_ORIGINS.has(origin)) {
     return Response.json({ status: 'ORIGIN_NOT_ALLOWED' }, { status: 403, headers })
   }
   if (origin) headers.set('access-control-allow-origin', origin)

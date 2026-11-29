@@ -15,6 +15,11 @@ android {
         targetSdk = 34
         versionCode = 1
         versionName = "1.0"
+        val lightingMode = providers.gradleProperty("driveAlertLightingMode").orElse("regional").get()
+        require(lightingMode == "regional" || lightingMode == "classic") {
+            "driveAlertLightingMode must be regional or classic"
+        }
+        buildConfigField("boolean", "REGIONAL_LIGHTING", (lightingMode == "regional").toString())
         val notificationWorkerUrl = providers.gradleProperty("DRIVEALERT_NOTIFICATION_WORKER_URL")
             .orElse("")
             .get()

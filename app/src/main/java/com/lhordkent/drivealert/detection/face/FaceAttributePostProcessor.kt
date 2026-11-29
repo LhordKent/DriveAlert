@@ -2,6 +2,8 @@ package com.lhordkent.drivealert.detection.face
 
 import com.lhordkent.drivealert.detection.model.FaceAttributeProbabilities
 import com.lhordkent.drivealert.detection.model.FaceAttributeResult
+import com.lhordkent.drivealert.detection.model.MASK_ACTIVATE_THRESHOLD
+import com.lhordkent.drivealert.detection.model.MASK_CLEAR_THRESHOLD
 import com.lhordkent.drivealert.detection.model.NormalizedLandmark
 import kotlin.math.ceil
 import kotlin.math.floor
@@ -69,8 +71,8 @@ internal class FaceAttributeShadowTracker(
 ) {
     private val eyeglasses = StableAttribute()
     private val lowerFaceObstruction = StableAttribute(
-        activateThreshold = 0.80f,
-        clearThreshold = 0.50f,
+        activateThreshold = MASK_ACTIVATE_THRESHOLD,
+        clearThreshold = MASK_CLEAR_THRESHOLD,
     )
     private val eyeRegionObstruction = StableAttribute(
         activateThreshold = 0.80f,

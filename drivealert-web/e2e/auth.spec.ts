@@ -70,6 +70,7 @@ test('registers a Trusted Contact, restores the session, logs out, and signs bac
   await page.goto('/account')
   await expect(page.getByText('Mara Santos 3rd', { exact: true }).first()).toBeVisible()
   await page.getByRole('button', { name: 'Edit profile' }).click()
+  await expect(page.getByLabel('Suffix (optional)')).toHaveValue('3rd')
   await page.getByLabel('Last name').fill('Reyes')
   await page.getByRole('button', { name: 'Save changes' }).click()
   await expect(page.getByText('Profile updated.')).toBeVisible()
@@ -109,6 +110,7 @@ test('accepts a legacy password at sign-in and lets the user replace it through 
 })
 
 test('shows only profile details and requires a valid phone number when editing', async ({ page }) => {
+  test.setTimeout(60_000)
   const contact = await createEmulatorUser('Profile', 'TRUSTED_CONTACT', 'DA23456789ABCDEFGHJKLMNPQRST')
   await page.goto('/auth/sign-in')
   await page.getByLabel('Email').fill(contact.email)
@@ -122,7 +124,9 @@ test('shows only profile details and requires a valid phone number when editing'
 
   await page.getByRole('button', { name: 'Edit profile' }).click()
   const phone = page.getByRole('textbox', { name: 'Phone number', exact: true })
+  const suffix = page.getByLabel('Suffix (optional)')
   const save = page.getByRole('button', { name: 'Save changes' })
+  await expect(suffix).toHaveValue('')
   await expect(phone).toHaveAttribute('required', '')
   await save.click()
   await expect(phone).toBeFocused()
@@ -130,10 +134,33 @@ test('shows only profile details and requires a valid phone number when editing'
   await save.click()
   await expect(page.getByText('Enter exactly 11 digits.')).toBeVisible()
   await phone.fill('08123456789')
+  await suffix.fill(' 3rd ')
   await save.click()
   await expect(page.getByText('Profile updated.')).toBeVisible()
   await page.reload()
   await expect(page.getByText('08123456789')).toBeVisible()
+  await expect(page.getByText('Profile Tester 3rd', { exact: true }).first()).toBeVisible()
+
+  await page.getByRole('button', { name: 'Edit profile' }).click()
+  await expect(suffix).toHaveValue('3rd')
+  await suffix.fill('Sr.')
+  await page.getByRole('button', { name: 'Cancel' }).click()
+  await page.getByRole('button', { name: 'Edit profile' }).click()
+  await expect(suffix).toHaveValue('3rd')
+  await suffix.fill(' Jr. ')
+  await save.click()
+  await expect(page.getByText('Profile Tester Jr.', { exact: true }).first()).toBeVisible()
+  const profilePath = `users/${contact.uid}`
+  const codePath = `connectionCodes/${contact.code}`
+  expect((await firestoreFields(profilePath)).fields?.suffix.stringValue).toBe('Jr.')
+  expect((await firestoreFields(codePath)).fields?.displayName.stringValue).toBe('Profile Tester Jr.')
+
+  await page.getByRole('button', { name: 'Edit profile' }).click()
+  await suffix.fill('   ')
+  await save.click()
+  await expect(page.getByText('Profile Tester', { exact: true }).first()).toBeVisible()
+  expect((await firestoreFields(profilePath)).fields).not.toHaveProperty('suffix')
+  expect((await firestoreFields(codePath)).fields?.displayName.stringValue).toBe('Profile Tester')
 })
 
 test('shows an explicit unauthorized-role state for Driver-only accounts', async ({ page }) => {

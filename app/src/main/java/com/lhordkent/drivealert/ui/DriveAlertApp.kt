@@ -80,6 +80,7 @@ import com.lhordkent.drivealert.postauth.PostAuthViewModel
 import com.lhordkent.drivealert.postauth.PostAuthViewModelFactory
 import com.lhordkent.drivealert.postauth.UserView
 import com.lhordkent.drivealert.data.profile.UserRole
+import com.lhordkent.drivealert.data.profile.UserProfileUpdate
 import com.lhordkent.drivealert.ui.auth.CreateAccountScreen
 import com.lhordkent.drivealert.ui.auth.ForgotPasswordScreen
 import com.lhordkent.drivealert.ui.auth.SignInScreen
@@ -392,7 +393,7 @@ fun DriveAlertApp(
     onNavigate: () -> Unit = {},
     onSetAccountEmail: (String) -> Unit = {},
     onSetProfileName: (String) -> Unit = {},
-    onUpdateProfile: (String, String, String, String) -> Unit = { _, _, _, _ -> },
+    onUpdateProfile: (UserProfileUpdate) -> Unit = {},
     onChooseView: (UserView) -> Unit = {},
     onCompleteSetup: () -> Unit = {},
     onFilterChange: (com.lhordkent.drivealert.postauth.WarningStage?) -> Unit = {},
@@ -797,6 +798,7 @@ fun DriveAlertApp(
                     firstName = postAuthState.profileFirstName,
                     middleName = postAuthState.profileMiddleName,
                     lastName = postAuthState.profileLastName,
+                    suffix = postAuthState.profileSuffix.orEmpty(),
                     phoneNumber = postAuthState.profilePhoneNumber,
                     displayName = postAuthState.profileDisplayName.ifBlank { user?.displayName.orEmpty() },
                     email = user?.email.orEmpty(),

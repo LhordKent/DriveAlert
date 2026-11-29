@@ -59,8 +59,10 @@ export const authRepository = {
   async checkVerification(user: User) {
     await reload(user)
     if (!user.emailVerified) throw new Error('Your email is not verified yet. Open the link in your inbox, then try again.')
-    await user.getIdToken(true)
-    await this.finishPendingRegistration(user)
+    const token = await user.getIdTokenResult(true)
+    const isAdmin = token.claims.drivealertAdmin === true
+    if (!isAdmin) await this.finishPendingRegistration(user)
+    return isAdmin
   },
   async sendVerification(user: User, newEmail?: string) {
     if (Date.now() - lastEmailSentAt < 60_000) throw new Error('Please wait a minute before requesting another email.')

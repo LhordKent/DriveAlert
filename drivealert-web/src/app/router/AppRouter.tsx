@@ -1,6 +1,7 @@
 import { createBrowserRouter, Navigate, RouterProvider } from 'react-router-dom'
 import { AppShell } from '../layout/AppShell'
-import { ProtectedRoute, PublicOnlyRoute } from './RouteGuards'
+import { AdminRoute, ProtectedRoute, PublicOnlyRoute } from './RouteGuards'
+import { AdminShell, AdminDevicesPage, AdminDevicePage } from '../../features/admin/AdminDevicesPage'
 import { SignInPage } from '../../features/auth/SignInPage'
 import { RegisterPage } from '../../features/auth/RegisterPage'
 import { ForgotPasswordPage } from '../../features/auth/ForgotPasswordPage'
@@ -24,6 +25,17 @@ const router = createBrowserRouter([
       { path: '/auth/register', element: <RegisterPage /> },
       { path: '/auth/forgot-password', element: <ForgotPasswordPage /> },
     ],
+  },
+  {
+    element: <AdminRoute />,
+    children: [{
+      path: '/admin',
+      element: <AdminShell />,
+      children: [
+        { index: true, element: <AdminDevicesPage /> },
+        { path: 'devices/:deviceId', element: <AdminDevicePage /> },
+      ],
+    }],
   },
   {
     element: <ProtectedRoute />,

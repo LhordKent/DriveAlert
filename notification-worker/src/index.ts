@@ -3,6 +3,7 @@ import { approvedConnections, readStageRecord } from './firestore'
 import { contentFor, sendFcm } from './fcm'
 import { trustedContactEmailRequest } from './emailLookup'
 import { CONNECTION_DETAILS_PATH, DEVICE_DRIVER_DETAILS_PATH, connectionDetailsRequest } from './connectionDetails'
+import { ADMIN_DEVICES_PATH, adminDevicesRequest } from './adminDevices'
 import type { DispatchRequest, Env, StageRecord } from './types'
 
 const ID_PATTERN = /^[A-Za-z0-9:_-]{1,160}$/
@@ -183,6 +184,7 @@ async function route(request: Request, env: Env): Promise<Response> {
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const path = new URL(request.url).pathname
+    if (path === ADMIN_DEVICES_PATH || path.startsWith(ADMIN_DEVICES_PATH + '/')) return adminDevicesRequest(request, env)
     if (path === CONNECTION_DETAILS_PATH || path === DEVICE_DRIVER_DETAILS_PATH) {
       return connectionDetailsRequest(request, env)
     }

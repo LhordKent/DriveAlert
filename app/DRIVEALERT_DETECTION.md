@@ -1,18 +1,31 @@
 # DriveAlert Android detection core
 
-## Facial lighting and missing-face attribution (2026-11-16)
+## Facial lighting and missing-face attribution (2026-11-28)
 
-Facial pixels are poor when trimmed luminance is below15, or luminance is below35
-and contrast is below20 (0–255). These are relaxed engineering settings awaiting
-parked-camera validation in dim cabin light. Sampling remains at most every200ms
-as frames permit; accepted lighting samples must still be no older than1s.
+Regional Lighting is the Android default. It samples around both eyes and the
+mouth using the selected driver's landmarks. A region is very dark below 10
+trimmed luminance and borderline below 30 luminance with contrast below 20
+(0–255). During active monitoring, previously usable checks continue with
+valid measurements until fresh samples confirm five continuous seconds of
+bad light. Either unavailable eye withholds eye closure, and an unavailable
+mouth withholds yawning. The engine still requires two available signs.
+Whole-face luminance below 10 or darkness across all three regions uses the
+five-second check before pausing all assessment. Preview and calibration
+retain immediate whole-face admission checks and up to 400 ms of borderline
+regional grace. The regional cutoffs await parked ESP32-CAM validation.
 
-A poor sample pauses assessment immediately but remains checking/UNKNOWN until
-two continuous seconds of new poor samples confirm INSUFFICIENT. The visibility
-controller then requires three further seconds of qualifying sample timestamps
-before requesting lighting speech (at least five seconds total). It cannot use
-missing-face time or advance from repeated cached samples. Missing/stale evidence
-breaks qualification. New poor intervals cannot reuse a previous interval's delay.
+The Classic build uses whole-face luminance below 15 or whole-face luminance
+below 35 with contrast below 20. Build it with
+`.\gradlew.bat :app:assembleDebug -PdriveAlertLightingMode=classic`.
+In both builds, the processor samples at most every 200 ms as frames permit
+and accepts lighting samples up to one second old.
+
+Regional whole-face warnings qualify when the five-second confirmation finishes.
+Classic pauses assessment immediately and qualifies lighting speech after two
+seconds of poor confirmation plus a three-second warning delay. Both modes
+require a tracked face and fresh lighting samples to advance the timer.
+Missing or stale evidence can withhold unavailable readings immediately and
+breaks lighting qualification. New poor intervals start a new timer.
 
 A fresh good sample cancels pending lighting speech. Previously usable lighting
 can return immediately after an uninterrupted, unconfirmed dip; confirmed darkness
@@ -145,16 +158,18 @@ requires the existing two seconds below the calibrated EAR threshold; the EAR
 formula, calibration and yawn/head rules are unchanged. This cross-check needs
 live verification for genuine closure and glasses; model outputs can be wrong.
 
-A lower-face obstruction sustained for two seconds produces a mobile visibility
-notification and a dedicated spoken request to the onboard speaker without
-creating a drowsiness event or changing warning-stage history. Eye obstruction
-uses "Eyes blocked", lower-face obstruction uses "Mouth blocked", and combined
-obstruction or face loss uses "Face not visible". The spoken request repeats
-every 30 seconds while the same obstruction remains active.
-Complete face loss uses a one-second notification delay. The visibility
-notification clears after one continuous second of recovery. Sunglasses alone
-use the same two-second delay as lower-face obstruction; simultaneous eye and
-lower-face obstruction uses the one-second pause delay.
+Obstruction and face-loss warnings use a three-second qualification period.
+Automatic mouth-warning qualification resets on a mask score below 0.50 or
+missing or stale mask evidence. Speech, notification, and reminders require
+a current mask score of at least 0.80 no more than one second old. A delayed
+warning rechecks the same qualifying interval and the current score before
+delivery. The separate obstruction decision used for facial measurements
+still uses its existing recovery criteria.
+
+Eye obstruction uses "Eyes blocked", lower-face obstruction uses "Mouth
+blocked", and combined obstruction or face loss uses "Face not visible".
+Visibility warnings use the existing 30-second speech reminder interval and
+two-second recovery, with no drowsiness event or warning-stage change.
 
 Model provenance and tensor metadata are recorded in
 `app/src/main/assets/FACE_ATTRIB_NET.md`.

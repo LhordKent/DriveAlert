@@ -7,7 +7,7 @@ export interface Env {
   FIREBASE_LOOKUP_PRIVATE_KEY?: string
 }
 
-export interface AuthenticatedUser { uid: string; email?: string }
+export interface AuthenticatedUser { uid: string; email?: string; isAdmin?: boolean }
 
 export interface DispatchRequest {
   dispatchGroupId: string

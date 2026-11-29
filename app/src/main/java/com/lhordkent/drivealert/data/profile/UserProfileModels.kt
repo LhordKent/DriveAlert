@@ -44,6 +44,8 @@ data class UserProfileUpdate(
     val middleName: String?,
     val lastName: String,
     val phoneNumber: String?,
+    /** Null preserves the saved suffix. A blank value removes it. */
+    val suffix: String? = null,
 ) {
     fun fullName(suffix: String?): String = formatProfileName(firstName, middleName, lastName, suffix)
 }

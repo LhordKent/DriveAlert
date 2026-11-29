@@ -264,8 +264,8 @@ fun PrimaryAuthButton(
         modifier = modifier.fillMaxWidth().height(52.dp),
         shape = RoundedCornerShape(12.dp),
         colors = ButtonDefaults.buttonColors(
-            containerColor = DriveRed,
-            contentColor = TextPrimary,
+            containerColor = MaterialTheme.colorScheme.primary,
+            contentColor = MaterialTheme.colorScheme.onPrimary,
             disabledContainerColor = DriveRedSoft,
             disabledContentColor = TextMuted,
         ),

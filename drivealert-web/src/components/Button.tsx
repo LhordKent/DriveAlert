@@ -2,7 +2,7 @@ import type { ButtonHTMLAttributes, ReactNode } from 'react'
 
 type Variant = 'primary' | 'secondary' | 'quiet' | 'danger'
 const variants: Record<Variant, string> = {
-  primary: 'bg-signal text-ink hover:bg-signal-pressed disabled:bg-signal/40',
+  primary: 'bg-action text-on-action hover:bg-action-pressed disabled:bg-action/40',
   secondary: 'border border-border bg-control text-primary hover:bg-strong disabled:opacity-45',
   quiet: 'text-secondary hover:bg-control hover:text-primary disabled:opacity-45',
   danger: 'border border-signal/45 bg-signal-soft text-primary hover:bg-signal/30 disabled:opacity-45',

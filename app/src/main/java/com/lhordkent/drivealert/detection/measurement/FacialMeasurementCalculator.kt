@@ -7,11 +7,17 @@ import kotlin.math.atan2
 import kotlin.math.hypot
 
 object FacialMeasurementCalculator {
-    private val leftEye = intArrayOf(362, 385, 387, 263, 373, 380)
-    private val rightEye = intArrayOf(33, 160, 158, 133, 153, 144)
-    private const val mouthLeft = 78
-    private const val mouthRight = 308
-    private val mouthVerticalPairs = arrayOf(81 to 178, 13 to 14, 311 to 402)
+    internal const val LEFT_EYE_INNER = 362
+    internal const val LEFT_EYE_OUTER = 263
+    internal const val RIGHT_EYE_OUTER = 33
+    internal const val RIGHT_EYE_INNER = 133
+    internal const val MOUTH_LEFT = 78
+    internal const val MOUTH_RIGHT = 308
+    internal const val MOUTH_UPPER_INNER = 13
+    internal const val MOUTH_LOWER_INNER = 14
+    private val leftEye = intArrayOf(LEFT_EYE_INNER, 385, 387, LEFT_EYE_OUTER, 373, 380)
+    private val rightEye = intArrayOf(RIGHT_EYE_OUTER, 160, 158, RIGHT_EYE_INNER, 153, 144)
+    private val mouthVerticalPairs = arrayOf(81 to 178, MOUTH_UPPER_INNER to MOUTH_LOWER_INNER, 311 to 402)
 
     fun calculate(observation: FaceObservation): FacialMeasurements = FacialMeasurements(
         ear = eyeAspectRatio(observation.landmarks, observation.frameWidth, observation.frameHeight),
@@ -38,13 +44,13 @@ object FacialMeasurementCalculator {
         frameHeight: Int,
     ): Double? {
         val required = intArrayOf(
-            mouthLeft,
-            mouthRight,
+            MOUTH_LEFT,
+            MOUTH_RIGHT,
             *mouthVerticalPairs.flatMap { listOf(it.first, it.second) }.toIntArray(),
         )
         if (!hasLandmarks(landmarks, required) || frameWidth <= 0 || frameHeight <= 0) return null
 
-        val horizontal = distance(landmarks[mouthLeft], landmarks[mouthRight], frameWidth, frameHeight)
+        val horizontal = distance(landmarks[MOUTH_LEFT], landmarks[MOUTH_RIGHT], frameWidth, frameHeight)
         if (!horizontal.isFinite() || horizontal <= 0.0) return null
         val vertical = mouthVerticalPairs.sumOf { (upper, lower) ->
             distance(landmarks[upper], landmarks[lower], frameWidth, frameHeight)

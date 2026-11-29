@@ -33,8 +33,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import com.lhordkent.drivealert.detection.face.DriverRegion
 import com.lhordkent.drivealert.detection.face.DriverTrackingState
-import com.lhordkent.drivealert.ui.theme.Success
-import com.lhordkent.drivealert.ui.theme.Info
+import com.lhordkent.drivealert.ui.theme.DarkPalette
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
@@ -384,12 +383,14 @@ internal fun LiveCameraPreview(
                 Image(bitmap.asImageBitmap(), "Live DriveAlert camera preview", Modifier.matchParentSize(), contentScale = ContentScale.Fit)
                 if (showOverlays) Canvas(Modifier.matchParentSize()) {
                     fun outline(box: DriverRegion, color: Color, stroke: Float) {
-                        drawRect(color, Offset((box.left * size.width).toFloat(), (box.top * size.height).toFloat()),
-                            Size((box.width * size.width).toFloat(), (box.height * size.height).toFloat()), style = Stroke(stroke))
+                        val topLeft = Offset((box.left * size.width).toFloat(), (box.top * size.height).toFloat())
+                        val bounds = Size((box.width * size.width).toFloat(), (box.height * size.height).toFloat())
+                        drawRect(DarkPalette.ink, topLeft, bounds, style = Stroke(stroke + 2.dp.toPx()))
+                        drawRect(color, topLeft, bounds, style = Stroke(stroke))
                     }
-                    outline(region, Info, 2.dp.toPx())
+                    outline(region, DarkPalette.info, 2.dp.toPx())
                     if (tracking.frameWidth == bitmap.width && tracking.frameHeight == bitmap.height) {
-                        tracking.bounds?.let { outline(it, Success, 3.dp.toPx()) }
+                        tracking.bounds?.let { outline(it, DarkPalette.success, 3.dp.toPx()) }
                     }
                 }
             } else {

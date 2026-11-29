@@ -1,6 +1,43 @@
 # DriveAlert System Audit — 2026-11-11
 
-## Current status (plain English) - last updated 2026-11-27
+## Current status (plain English) - last updated 2026-11-28
+
+### 2026-11-28 — Cancel stale mouth-blocked warnings
+
+- A clear mask reading below 0.50 cancels the automatic warning countdown. To speak, the app now needs fresh mask evidence of at least 0.80 from the same warning interval, including after waiting for Stage 3 audio.
+- Replayed the recorded false warning and confirmed it stays silent. Sustained obstruction still qualifies and stale readings cannot trigger speech. All 363 Android unit tests passed, and the APK and instrumentation sources built.
+- Installed and launched `output/DriveAlert-2026-11-28-mouth-warning-freshness.apk` on the TECNO LE6h at 9:26 PM Manila. The installed hash, original app identity, and launch were verified. Parked-camera comparisons with an uncovered mouth and a real mask are pending.
+
+### 2026-11-28 — More tolerant Regional Lighting
+
+- Lowered the Regional brightness cutoffs from 15/35 to 10/30. Previously usable checks continue through brief bad light if the camera has fresh, valid measurements. A lighting-driven pause now needs five continuous seconds of bad light.
+- All 360 Android unit tests passed. The APK and Android instrumentation sources built. Installed `output/DriveAlert-2026-11-28-regional-lighting-5s.apk` in place on the TECNO LE6h at 4:10 PM Manila and verified its hash, original app identity, and launch. Parked-camera retesting is pending.
+- A later TECNO trace caught the reported “Mouth blocked” warning while lighting passed and the current mask score was zero. Earlier mask-score spikes had kept the obstruction flag on, which withheld the mouth reading. Two confirmed yawns also appeared when the mouth reading was available. The follow-up alert the user described as a yawn had Stage 3 and eye-closure records in the captured window, with no new yawn record. The user stopped monitoring.
+
+### 2026-11-28 — Edit profile now includes suffix
+
+- Android and web show **Suffix (optional)** after Last name. Edit profile fills in the saved value. Users can add, change, or clear it, and the name shown with their connection code updates on save.
+- Passed 357 Android unit tests, two Android emulator tests, 73 web unit and component tests, and seven browser tests. The browser and Firebase emulator checks verified saved edits and removal. The live website serves the tested build.
+- Installed the signed Regional build on the TECNO at 3:20 PM Manila. The installed APK matches `output/DriveAlert-2026-11-28-edit-profile-suffix.apk`. The app UID and original installation time match, and DriveAlert opened successfully.
+
+### 2026-11-28 — Web admin device directory
+
+- Built a separate read-only admin page with the DriveAlert logo and portal styling. It lists each device and its main driver. Open a device to see active and pending additional drivers.
+- The web app and Worker require the account's verified Firebase admin claim. The Worker returns only device labels, driver names, and current access status. Simulated payments and Trusted Contacts are absent from the admin page.
+- Published Firebase Hosting release `fa1aa6b6e60ddf0f` and Worker version `cd4463ea-cfc1-4b69-b4ec-c1480b6d5514`. Provisioned the designated Firebase Auth account with the admin role. Confirmed live browser sign-in, one real device with its main driver, one additional driver in the detail view, and sign-out. The live API returned 401 when signed out and 403 without the admin role. Verified the served assets match the local build.
+
+### 2026-11-28 — Regional lighting on Android
+
+- The new default checks light near each eye and the mouth. One shaded feature can pause its own reading while the other signs remain available. Very dark views still pause all checks and follow the existing whole-face warning timing.
+- Built the Regional and Classic fallback APKs in `output/`. Both passed 357 unit tests and compiled Android instrumentation tests. The old method remains available through the build flag, with no Settings switch.
+- Installed the Regional APK on the TECNO LE6h as an in-place update at 3:07 PM Manila. The installed APK hash matched, the app UID and original installation time stayed the same, and DriveAlert opened. Parked-camera and audible warning checks are pending. No ESP32 reflash is needed.
+- The driver reported normal operation in bright light and false mouth-blocked warnings with light behind them. The follow-up parked trace was a deliberate mask-on trial and did not reproduce the reported false warning. All 72 logged mouth lighting samples stayed available. The trace contained a Stage 1 eye-closure warning. The eye posture at that point was unlabeled. The original false warning remains open.
+- The driver later reported that a yawn held for about seven seconds gave no warning and a second attempt did. The phone had already rotated out those readings. The follow-up trace captured an idle preview without driver lock, so the cause of the missed yawn remains open.
+
+### 2026-11-27 — Light and Dark appearance
+- Added **Settings → Appearance** on Android and web. Dark is the default. The choice is saved on the phone or in the browser and applies to sign-in, settings, monitoring, and alert screens. Android also updates the system bar icons.
+- Android and web builds passed. All 346 Android unit tests, 23 Android emulator tests, 69 web unit and component tests, and 10 browser tests passed. Verified the Android appearance setting, system bars after recreation, and all three warning stages.
+- Light mode is live on Firebase Hosting. The served HTML, JavaScript, and CSS match the tested build. The signed Android installer is `output/DriveAlert-2026-11-27-light-mode.apk`. Its signature matches the prior release. No physical phone was connected for installation.
 
 ### 2026-11-27 — Published sign-up and invitation-name updates
 - The website, Firestore rules, and invitation Worker are live. Verified the served web assets against the tested build, read back the active rules, and confirmed the new Worker version serves traffic. The live form passed checks at desktop and phone widths without creating accounts. The live Firebase policy passed the password boundary and special-character checks.

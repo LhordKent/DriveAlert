@@ -216,7 +216,7 @@ class MediaPipeFaceLandmarkerProcessor(
                 lastLightingAttemptTimestampMs = null
             } else if (lastLightingAttemptTimestampMs?.let { timestampMs - it >= LIGHTING_INTERVAL_MS } != false) {
                 lastLightingAttemptTimestampMs = timestampMs
-                lightingSample = FrameLuminanceSampler.sampleFace(bitmap, landmarks, timestampMs)
+                lightingSample = FrameLuminanceSampler.sampleFace(bitmap, landmarks, timestampMs, BuildConfig.REGIONAL_LIGHTING)
             }
             onObservation(timestampMs, observation, attributes, lightingSample, selection.tracking, submittedConfiguration.revision)
         } finally {

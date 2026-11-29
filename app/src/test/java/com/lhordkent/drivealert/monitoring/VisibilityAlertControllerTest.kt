@@ -1,11 +1,71 @@
 package com.lhordkent.drivealert.monitoring
 
+import com.lhordkent.drivealert.detection.face.DriverTrackingState
+import com.lhordkent.drivealert.detection.face.DriverTrackingStatus
+import com.lhordkent.drivealert.detection.face.FaceAttributeShadowTracker
+import com.lhordkent.drivealert.detection.model.FaceAttributeProbabilities
+import com.lhordkent.drivealert.detection.model.RegionalVisibility
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Assert.assertNull
 import org.junit.Test
 
 class VisibilityAlertControllerTest {
+    @Test
+    fun `the recorded mask spike cannot warn after a clear mouth sample`() {
+        val controller = VisibilityAlertController()
+        val tracker = FaceAttributeShadowTracker()
+        val tracking = DriverTrackingState(status = DriverTrackingStatus.LOCKED)
+        val scores = listOf(0L to 0.98046875f, 558L to 0.921875f, 1_231L to 0.07421875f,
+            1_964L to 0.5390625f, 2_661L to 0.00390625f, 3_232L to 0f)
+        fun effects(time: Long): List<VisibilityAlertEffect> {
+            val attributes = tracker.snapshot(time)
+            val evidence = attributes.lowerFaceWarningEvidence(time, declared = false)
+            val visibility = RegionalVisibility(lowerFaceObstructed = attributes.lowerFaceObstructed == true)
+                .forWarnings(evidence)
+            val lighting = FaceLightingAssessment(timestampMs = time, quality = LightingQuality.USABLE)
+            val issue = monitoringVisibilityIssue(true, lighting, tracking, true, visibility)
+            return controller.update(time, issue, lighting, evidence == LowerFaceWarningEvidence.SUPPORTED)
+        }
+        for ((time, score) in scores) {
+            tracker.accept(time, FaceAttributeProbabilities(1f, 1f, 0f, score, 0f), 320.0)
+            assertTrue(effects(time).isEmpty())
+        }
+        assertEquals(true, tracker.snapshot(3_600).lowerFaceObstructed)
+        assertTrue(effects(3_600).isEmpty())
+        assertNull(controller.reportedIssue)
+    }
+
+    @Test
+    fun `mouth warning and reminders need current support and clear evidence starts a new countdown`() {
+        val controller = VisibilityAlertController()
+        val issue = VisibilityIssue.LOWER_FACE_OBSTRUCTED
+        val notify = listOf(VisibilityAlertEffect.Notify(issue))
+        controller.update(0, issue)
+        assertTrue(controller.update(3_000, issue, lowerFaceWarningSupported = false).isEmpty())
+        assertEquals(notify, controller.update(3_100, issue))
+        assertEquals(0L, controller.lowerFaceWarningEpisode(issue))
+        assertTrue(controller.update(33_100, issue, lowerFaceWarningSupported = false).isEmpty())
+        controller.update(33_200, null)
+        assertNull(controller.lowerFaceWarningEpisode(issue))
+        controller.update(33_300, issue)
+        assertEquals(33_300L, controller.lowerFaceWarningEpisode(issue))
+        assertTrue(controller.update(36_299, issue).isEmpty())
+        assertEquals(notify, controller.update(36_300, issue))
+    }
+
+    @Test
+    fun `stale positives cannot support a mouth warning and clear mouth preserves the eye issue`() {
+        val attributes = FaceAttributeShadowTracker().accept(
+            100L, FaceAttributeProbabilities(1f, 1f, 0f, 0.80f, 0f), 100.0,
+        )
+        assertEquals(LowerFaceWarningEvidence.SUPPORTED, attributes.lowerFaceWarningEvidence(1_100, declared = false))
+        assertEquals(LowerFaceWarningEvidence.CLEAR, attributes.lowerFaceWarningEvidence(1_101, declared = false))
+        assertEquals(RegionalVisibility(eyeRegionObstructed = true),
+            RegionalVisibility(lowerFaceObstructed = true, eyeRegionObstructed = true)
+                .forWarnings(LowerFaceWarningEvidence.CLEAR))
+    }
+
     @Test
     fun `mask attribution changes update the same episode without repeated speech`() {
         val controller = VisibilityAlertController()

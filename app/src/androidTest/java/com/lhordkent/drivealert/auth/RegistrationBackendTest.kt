@@ -91,6 +91,16 @@ class RegistrationBackendTest {
                     listOfNotNull("Mára Anne-Marie Reyes", savedSuffix).joinToString(" "),
                     codeRef.get(Source.SERVER).await().getString("displayName"),
                 )
+
+                // Exercise both adding a suffix to an older profile and changing a saved one.
+                val edit = UserProfileUpdate("Mára", "Anne-Marie", "Reyes", "12345678901")
+                profiles.update(user.uid, edit.copy(suffix = " Jr. "))
+                assertEquals("Jr.", profileRef.get(Source.SERVER).await().getString("suffix"))
+                assertEquals("Mára Anne-Marie Reyes Jr.", codeRef.get(Source.SERVER).await().getString("displayName"))
+
+                profiles.update(user.uid, edit.copy(suffix = "   "))
+                assertFalse(profileRef.get(Source.SERVER).await().contains("suffix"))
+                assertEquals("Mára Anne-Marie Reyes", codeRef.get(Source.SERVER).await().getString("displayName"))
                 withContext(Dispatchers.Main) { store.clear() }
                 auth.signOut()
             }

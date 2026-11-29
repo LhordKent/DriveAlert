@@ -53,7 +53,11 @@ export async function verifyFirebaseToken(authorization: string | null, env: Env
       typeof payload.exp !== 'number' || payload.exp <= nowSeconds ||
       typeof payload.iat !== 'number' || payload.iat > nowSeconds + 60) throw new Error('AUTH_INVALID')
   if (payload.email_verified !== true) throw new Error('AUTH_EMAIL_UNVERIFIED')
-  return { uid, email: typeof payload.email === 'string' ? payload.email : undefined }
+  return {
+    uid,
+    email: typeof payload.email === 'string' ? payload.email : undefined,
+    ...(payload.drivealertAdmin === true ? { isAdmin: true } : {}),
+  }
 }
 
 function pemToPkcs8(pem: string): ArrayBuffer {

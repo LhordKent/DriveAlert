@@ -295,8 +295,8 @@ fun DriverHomeScreen(
                         showAccessoryDialog = true
                     } else onStartMonitoring(DriverAccessoryMode.NONE)
                 }),
-                containerColor = if (monitoringActive) Success else com.lhordkent.drivealert.ui.theme.DriveRed,
-                contentColor = if (monitoringActive) Ink else TextPrimary,
+                containerColor = if (monitoringActive) Success else MaterialTheme.colorScheme.primary,
+                contentColor = if (monitoringActive) Ink else MaterialTheme.colorScheme.onPrimary,
             )
             Spacer(Modifier.height(10.dp))
             if (monitoringActive) {

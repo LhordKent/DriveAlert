@@ -17,7 +17,7 @@ export function AccountPage() {
   const [editing, setEditing] = useState(false)
   const [saving, setSaving] = useState(false)
   const [message, setMessage] = useState('')
-  const [form, setForm] = useState({ firstName: '', middleName: '', lastName: '', phoneNumber: '' })
+  const [form, setForm] = useState({ firstName: '', middleName: '', lastName: '', suffix: '', phoneNumber: '' })
   if (!profile) return null
 
   const startEditing = () => {
@@ -25,6 +25,7 @@ export function AccountPage() {
       firstName: profile.firstName,
       middleName: profile.middleName || '',
       lastName: profile.lastName,
+      suffix: profile.suffix ?? '',
       phoneNumber: profile.phoneNumber || '',
     })
     setMessage('')
@@ -64,6 +65,7 @@ export function AccountPage() {
             <FormField id="account-first-name" label="First name" required maxLength={60} value={form.firstName} onChange={(event) => setForm({ ...form, firstName: event.target.value })} />
             <FormField id="account-middle-name" label="Middle name (optional)" maxLength={60} value={form.middleName} onChange={(event) => setForm({ ...form, middleName: event.target.value })} />
             <FormField id="account-last-name" label="Last name" required maxLength={60} value={form.lastName} onChange={(event) => setForm({ ...form, lastName: event.target.value })} />
+            <FormField id="account-suffix" label="Suffix (optional)" autoComplete="honorific-suffix" value={form.suffix} onChange={(event) => setForm({ ...form, suffix: event.target.value })} />
             <FormField id="account-phone" label="Phone number" type="tel" inputMode="numeric" autoComplete="tel" required maxLength={30} value={form.phoneNumber} onChange={(event) => setForm({ ...form, phoneNumber: event.target.value })} />
           </div>
           <div className="flex flex-wrap justify-end gap-3 border-t border-border-soft px-5 py-4"><Button type="button" variant="quiet" onClick={() => { setEditing(false); setMessage('') }}>Cancel</Button><Button type="submit" busy={saving}>Save changes</Button></div>
