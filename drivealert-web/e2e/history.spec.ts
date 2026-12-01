@@ -5,6 +5,8 @@ import { addStageRecord, approveTrustedRequest, clearEmulators, createEmulatorUs
 
 const day = 86_400_000
 const address = process.env.FIRESTORE_EMULATOR_HOST || '127.0.0.1:8080'
+const twelveHourTime = /\b(?:[1-9]|1[0-2]):\d{2}\s+[ap]m$/i
+test.use({ locale: 'en-GB', timezoneId: 'Asia/Manila' })
 test.beforeEach(async () => clearEmulators())
 test.afterEach(async () => disposeFixtureApps())
 
@@ -55,7 +57,10 @@ test('retention expires original events, persists after reload, updates badges a
   await page.goto(`/drivers/${driver.uid}/records/old`)
   await expect(page.getByRole('heading', { name: 'Record not found' })).toBeVisible()
   expect((await getDoc(doc(driver.firestore, 'users', driver.uid, 'stageSyncRecords', 'old'))).exists()).toBe(true)
+  await page.goto(`/drivers/${driver.uid}`)
+  await expect(page.getByRole('list', { name: 'Shared alerts' }).getByText(twelveHourTime)).toBeVisible()
   await page.goto(`/drivers/${driver.uid}/records/recent`)
+  await expect(page.getByText('Alert time', { exact: true }).locator('..').getByText(twelveHourTime)).toBeVisible()
   await page.getByRole('button', { name: 'Delete record', exact: true }).click()
   await page.getByRole('alertdialog').getByRole('button', { name: 'Delete record', exact: true }).click()
   await expect(page.getByRole('heading', { name: 'Record not found' })).toBeVisible()
@@ -76,19 +81,19 @@ test('personal clear updates another tab, stays scoped to its driver, and leaves
   await page.goto(`/drivers/${driver.uid}`)
   const tab = await context.newPage()
   await tab.goto(`/drivers/${driver.uid}`)
-  await expect(tab.getByRole('link', { name: /Alert started/ })).toBeVisible()
+  await expect(tab.getByRole('list', { name: 'Shared alerts' }).getByText('Yawning, Head Nodding')).toBeVisible()
   await page.getByRole('button', { name: 'Clear history' }).click()
   await page.getByRole('alertdialog').getByRole('button', { name: 'Clear history' }).click()
   await expect(page.getByRole('heading', { name: 'No shared records' })).toBeVisible()
   await expect(tab.getByRole('heading', { name: 'No shared records' })).toBeVisible()
   await page.goto(`/drivers/${other.uid}`)
-  await expect(page.getByRole('link', { name: /Alert started/ })).toBeVisible()
+  await expect(page.getByRole('list', { name: 'Shared alerts' }).getByText('Yawning, Head Nodding')).toBeVisible()
   await tab.close()
   await page.goto('/settings')
   await page.getByRole('main').getByRole('button', { name: 'Log out' }).click()
   await signIn(page, second)
   await page.goto(`/drivers/${driver.uid}`)
-  await expect(page.getByRole('link', { name: /Alert started/ })).toBeVisible()
+  await expect(page.getByRole('list', { name: 'Shared alerts' }).getByText('Yawning, Head Nodding')).toBeVisible()
 })
 
 test('custom controls are accessible at desktop and mobile sizes', async ({ page }, testInfo) => {

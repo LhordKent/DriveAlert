@@ -46,12 +46,13 @@ class FirestoreUserProfileRepository(
             "deactivatedAt" to null,
         )
         profile.middleName?.takeIf(String::isNotBlank)?.let { values["middleName"] = it }
+        profile.suffix?.trim()?.takeIf(String::isNotBlank)?.let { values["suffix"] = it }
         profile.phoneNumber?.takeIf(String::isNotBlank)?.let { values["phoneNumber"] = it }
         firestore.runTransaction { transaction ->
             val reference = users.document(profile.uid)
             if (!transaction.get(reference).exists()) transaction.set(reference, values)
         }.await()
-        ensureProfile(profile.uid, profile.firstName + " " + profile.lastName, profile.email)
+        ensureProfile(profile.uid, formatProfileName(profile.firstName, profile.middleName, profile.lastName, profile.suffix), profile.email)
     }
 
     override suspend fun ensureProfile(uid: String, displayName: String, email: String): String {
@@ -61,6 +62,10 @@ class FirestoreUserProfileRepository(
                 return firestore.runTransaction { transaction ->
                     val userReference = users.document(uid)
                     val userSnapshot = transaction.get(userReference)
+                    val draft = if (userSnapshot.exists()) null else {
+                        transaction.get(firestore.collection("pendingRegistrations").document(uid))
+                            .takeIf(DocumentSnapshot::exists)
+                    }
                     val existingCode = userSnapshot.getString("connectionCode")
                         ?.let(ConnectionCode::normalize)
                         ?.takeIf(ConnectionCode::isValid)
@@ -85,15 +90,24 @@ class FirestoreUserProfileRepository(
                         profileValues["lastName"] = ""
                         profileValues["registeredAt"] = FieldValue.serverTimestamp()
                         profileValues["deactivatedAt"] = null
+                        if (draft != null) {
+                            profileValues["firstName"] = draft.getString("firstName").orEmpty()
+                            profileValues["lastName"] = draft.getString("lastName").orEmpty()
+                            profileValues["phoneNumber"] = draft.getString("phoneNumber").orEmpty()
+                            draft.getString("middleName")?.takeIf(String::isNotBlank)?.let { profileValues["middleName"] = it }
+                            draft.getString("suffix")?.takeIf(String::isNotBlank)?.let { profileValues["suffix"] = it }
+                            profileValues["userRole"] = UserRole.TRUSTED_CONTACT.name
+                        }
                     }
                     transaction.set(userReference, profileValues, SetOptions.merge())
                     val codeValues = mutableMapOf<String, Any?>(
                         "ownerUserId" to uid,
-                        "displayName" to userSnapshot.toDisplayName().ifBlank { fallbackName },
+                        "displayName" to (draft ?: userSnapshot).toDisplayName().ifBlank { fallbackName },
                         "active" to true,
                     )
                     if (!codeSnapshot.exists()) codeValues["createdAt"] = FieldValue.serverTimestamp()
                     transaction.set(codeReference, codeValues, SetOptions.merge())
+                    if (draft != null) transaction.delete(draft.reference)
                     code
                 }.await()
             } catch (error: IllegalStateException) {
@@ -123,6 +137,7 @@ class FirestoreUserProfileRepository(
         val middleName = profile.middleName.orEmpty().trim()
         val lastName = profile.lastName.trim()
         val phoneNumber = profile.phoneNumber.orEmpty().trim()
+        val suffix = profile.suffix?.trim()
         require(firstName.isNotBlank()) { "First name is required." }
         require(lastName.isNotBlank()) { "Last name is required." }
 
@@ -139,19 +154,19 @@ class FirestoreUserProfileRepository(
 
             transaction.update(
                 userReference,
-                mapOf(
-                    "firstName" to firstName,
-                    "middleName" to middleName,
-                    "lastName" to lastName,
-                    "phoneNumber" to phoneNumber,
-                ),
+                buildMap<String, Any> {
+                    put("firstName", firstName)
+                    put("middleName", middleName)
+                    put("lastName", lastName)
+                    put("phoneNumber", phoneNumber)
+                    if (suffix != null) {
+                        put("suffix", if (suffix.isEmpty()) FieldValue.delete() else suffix)
+                    }
+                },
             )
             if (codeReference != null && codeSnapshot?.exists() == true) {
-                transaction.update(codeReference, "displayName", profile.copy(
-                    firstName = firstName,
-                    middleName = middleName,
-                    lastName = lastName,
-                ).fullName)
+                val displayName = formatProfileName(firstName, middleName, lastName, suffix ?: userSnapshot.getString("suffix"))
+                transaction.update(codeReference, "displayName", displayName)
             }
         }.await()
     }
@@ -168,12 +183,11 @@ class FirestoreUserProfileRepository(
         registeredAtEpochMillis = getTimestamp("registeredAt")?.toEpochMillis(),
         deactivatedAtEpochMillis = getTimestamp("deactivatedAt")?.toEpochMillis(),
         connectionCode = getString("connectionCode").orEmpty(),
+        suffix = getString("suffix"),
     )
 
     private fun DocumentSnapshot.toDisplayName(): String =
-        listOf(getString("firstName").orEmpty(), getString("middleName").orEmpty(), getString("lastName").orEmpty())
-            .filter(String::isNotBlank)
-            .joinToString(" ")
+        formatProfileName(getString("firstName").orEmpty(), getString("middleName"), getString("lastName").orEmpty(), getString("suffix"))
 
     private fun Timestamp.toEpochMillis(): Long = seconds * 1_000L + nanoseconds / 1_000_000L
 

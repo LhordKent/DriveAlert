@@ -19,6 +19,8 @@ import kotlinx.coroutines.flow.first
 import org.junit.*
 import org.junit.Assert.*
 import java.io.File
+import java.time.LocalDateTime
+import java.time.ZoneId
 
 class MonitoringLogScreenTest {
     @get:Rule val compose = createComposeRule()
@@ -26,6 +28,7 @@ class MonitoringLogScreenTest {
     private lateinit var repository: MonitoringLogRepository
     private lateinit var writer: MonitoringLogWriter
     private lateinit var scope: CoroutineScope
+    private val startedAt = LocalDateTime.of(2026, 12, 1, 23, 0).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
     @Before fun setup() {
         db = Room.inMemoryDatabaseBuilder(InstrumentationRegistry.getInstrumentation().targetContext, DriveAlertDatabase::class.java).build()
         repository = MonitoringLogRepository(db)
@@ -42,12 +45,12 @@ class MonitoringLogScreenTest {
         } }
     }
     private fun seed(completed: Boolean) = runBlocking {
-        repository.begin("driver", "one", 1793401200000, false)
-        repository.append(MonitoringLogEvent(eventId = "sign", sessionId = "one", driverUserId = "driver", occurredAt = 1793401202300,
+        repository.begin("driver", "one", startedAt, false)
+        repository.append(MonitoringLogEvent(eventId = "sign", sessionId = "one", driverUserId = "driver", occurredAt = startedAt + 2_300,
             kind = "SIGN", sign = "PROLONGED_EYE_CLOSURE", measuredValue = .18, threshold = .25, durationMs = 2300, requiredDurationMs = 2000))
-        repository.append(MonitoringLogEvent(eventId = "alarm", sessionId = "one", driverUserId = "driver", occurredAt = 1793401202310,
-            kind = "ALARM", stage = 1, repeated = true, result = "ACCEPTED", responseAt = 1793401202390))
-        if (completed) repository.end("driver", "one", 1793401260000, "COMPLETED")
+        repository.append(MonitoringLogEvent(eventId = "alarm", sessionId = "one", driverUserId = "driver", occurredAt = startedAt + 2_310,
+            kind = "ALARM", stage = 1, repeated = true, result = "ACCEPTED", responseAt = startedAt + 2_390))
+        if (completed) repository.end("driver", "one", startedAt + 60_000, "COMPLETED")
     }
     private fun open() {
         compose.waitUntil(5000) { compose.onAllNodesWithText("Current session", substring = true).fetchSemanticsNodes().isNotEmpty() || compose.onAllNodesWithText("Completed ·", substring = true).fetchSemanticsNodes().isNotEmpty() }
@@ -70,7 +73,12 @@ class MonitoringLogScreenTest {
         compose.onNodeWithText("Monitoring Logs").assertDoesNotExist()
     }
     @Test fun completedTimelineShowsValuesAndDeletionRequiresConfirmation() {
-        seed(true); screen(); open()
+        seed(true); screen()
+        compose.waitUntil(5000) { compose.onAllNodesWithText("11:00 PM – 11:01 PM").fetchSemanticsNodes().isNotEmpty() }
+        open()
+        compose.onNodeWithText("Started 11:00:00 PM", substring = true).assertIsDisplayed()
+        compose.onNodeWithText("11:00:02.300 PM").assertIsDisplayed()
+        compose.onNodeWithText("Response 11:00:02.390 PM", substring = true).assertExists()
         compose.onNodeWithText("EAR 0.180", substring = true).assertIsDisplayed()
         capture("phone")
         compose.onNodeWithText("Delete session log").performClick()
@@ -85,7 +93,7 @@ class MonitoringLogScreenTest {
         seed(false); screen(true); open()
         compose.onNodeWithText("Delete session log").assertDoesNotExist()
         capture("phone-large")
-        runBlocking { repository.append(MonitoringLogEvent(eventId = "new", sessionId = "one", driverUserId = "driver", occurredAt = 1793401210000, kind = "ALARM", stage = 2, result = "FAILED")) }
+        runBlocking { repository.append(MonitoringLogEvent(eventId = "new", sessionId = "one", driverUserId = "driver", occurredAt = startedAt + 10_000, kind = "ALARM", stage = 2, result = "FAILED")) }
         compose.onNodeWithText("Jump to latest").performClick()
         compose.waitUntil(5000) { compose.onAllNodesWithText("Request failed or timed out", substring = true).fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText("Request failed or timed out", substring = true).assertIsDisplayed()

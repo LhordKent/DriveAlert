@@ -16,6 +16,7 @@ import com.lhordkent.drivealert.detection.model.TemporalState
 import com.lhordkent.drivealert.detection.temporal.EyeClosureDetector
 import com.lhordkent.drivealert.detection.temporal.HeadDownDetector
 import com.lhordkent.drivealert.detection.temporal.YawnDetector
+import com.lhordkent.drivealert.monitoring.LightingChannelAvailability
 
 /** Pure, synchronized detection state machine. It does not own a camera or perform I/O. */
 class DriveAlertDetectionEngine(
@@ -70,10 +71,11 @@ class DriveAlertDetectionEngine(
         regionalVisibility: RegionalVisibility = RegionalVisibility(),
         assessmentAllowed: Boolean = true,
         faceAttributes: FaceAttributeResult? = null,
+        lightingAvailability: LightingChannelAvailability = LightingChannelAvailability(),
     ): MonitoringDetectionResult {
         val timestampMs = observation?.timestampMs
             ?: requireNotNull(lastTimestampMs) { "A timestamp is required before reporting a missing face." }
-        return process(timestampMs, observation, regionalVisibility, assessmentAllowed, faceAttributes)
+        return process(timestampMs, observation, regionalVisibility, assessmentAllowed, faceAttributes, lightingAvailability)
     }
 
     @Synchronized
@@ -83,6 +85,7 @@ class DriveAlertDetectionEngine(
         regionalVisibility: RegionalVisibility = RegionalVisibility(),
         assessmentAllowed: Boolean = true,
         faceAttributes: FaceAttributeResult? = null,
+        lightingAvailability: LightingChannelAvailability = LightingChannelAvailability(),
     ): MonitoringDetectionResult {
         require(lastTimestampMs == null || timestampMs >= checkNotNull(lastTimestampMs)) {
             "Frame timestamps must be monotonic."
@@ -105,8 +108,8 @@ class DriveAlertDetectionEngine(
 
         val calculatedMeasurements = FacialMeasurementCalculator.calculate(observation)
         val regionFilteredMeasurements = calculatedMeasurements.copy(
-            ear = if (regionalVisibility.eyeRegionObstructed) null else calculatedMeasurements.ear,
-            mar = if (regionalVisibility.lowerFaceObstructed) null else calculatedMeasurements.mar,
+            ear = calculatedMeasurements.ear.takeIf { lightingAvailability.eyes && !regionalVisibility.eyeRegionObstructed },
+            mar = calculatedMeasurements.mar.takeIf { lightingAvailability.mouth && !regionalVisibility.lowerFaceObstructed },
         )
         val availableSignCount = listOf(
             regionFilteredMeasurements.ear,

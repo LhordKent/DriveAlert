@@ -1,5 +1,7 @@
 package com.lhordkent.drivealert.postauth
 
+import com.lhordkent.drivealert.data.connection.TrustedContactEmailMatch
+
 import java.time.LocalDateTime
 import com.lhordkent.drivealert.data.profile.UserRole
 
@@ -9,6 +11,14 @@ enum class WarningStage(val label: String, val explanation: String) {
     STAGE_1("Stage 1", "Initial Warning"),
     STAGE_2("Stage 2", "Stronger Warning"),
     STAGE_3("Stage 3", "Maximum Warning Stage"),
+}
+
+enum class AlertHistoryFilter(val label: String, val stage: WarningStage? = null) {
+    ALL("All"),
+    STAGE_1(WarningStage.STAGE_1.label, WarningStage.STAGE_1),
+    STAGE_2(WarningStage.STAGE_2.label, WarningStage.STAGE_2),
+    STAGE_3(WarningStage.STAGE_3.label, WarningStage.STAGE_3),
+    SYNCED("Synced"),
 }
 
 enum class VisibleSign(val label: String) {
@@ -114,6 +124,7 @@ data class Stage3SyncRecord(
     val sessionId: String? = null,
     val eventCount: Int = 1,
     val occurredAtEpochMillis: Long? = null,
+    val periodEndedAt: LocalDateTime? = null,
 )
 
 enum class AlertTrend(val label: String) {
@@ -193,6 +204,7 @@ data class ConnectionInviteUiState(
     val isSending: Boolean = false,
     val errorMessage: String? = null,
     val requestSent: Boolean = false,
+    val emailMatch: TrustedContactEmailMatch? = null,
 )
 
 data class HistoryRetentionPreview(val days: Int?, val affectedRecords: Int)
@@ -208,6 +220,7 @@ data class PostAuthUiState(
     val profileFirstName: String = "",
     val profileMiddleName: String = "",
     val profileLastName: String = "",
+    val profileSuffix: String? = null,
     val profilePhoneNumber: String = "",
     val connectionCode: String = "",
     val profileErrorMessage: String? = null,
@@ -222,7 +235,7 @@ data class PostAuthUiState(
     val historyError: String? = null,
     val historyMessage: String? = null,
     val historyPreview: HistoryRetentionPreview? = null,
-    val alertFilter: WarningStage? = null,
+    val alertFilter: AlertHistoryFilter = AlertHistoryFilter.ALL,
     val driverAlerts: List<AlertEvent> = emptyList(),
     val alertInsights: AlertHistoryInsights = AlertHistoryInsights(),
     val monitoringSessions: List<MonitoringSessionSummary> = emptyList(),
@@ -230,11 +243,9 @@ data class PostAuthUiState(
     val localDataErrorMessage: String? = null,
     val driverSyncRecords: List<Stage3SyncRecord> = emptyList(),
     val approvedContacts: List<Contact> = emptyList(),
-    val driverIncomingRequests: List<ConnectionRequest> = emptyList(),
     val driverOutgoingRequests: List<ConnectionRequest> = emptyList(),
     val connectedDrivers: List<ConnectedDriver> = emptyList(),
     val trustedIncomingRequests: List<ConnectionRequest> = emptyList(),
-    val trustedOutgoingRequests: List<ConnectionRequest> = emptyList(),
     val driverConnectionsLoading: Boolean = true,
     val trustedConnectionsLoading: Boolean = true,
     val connectionActionInProgressIds: Set<String> = emptySet(),

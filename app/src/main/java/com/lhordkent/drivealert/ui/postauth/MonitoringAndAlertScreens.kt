@@ -2,16 +2,16 @@ package com.lhordkent.drivealert.ui.postauth
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CheckCircle
@@ -44,8 +44,8 @@ import com.lhordkent.drivealert.detection.frame.StreamConnectionState
 import com.lhordkent.drivealert.monitoring.VisibilityIssue
 import com.lhordkent.drivealert.monitoring.FaceLightingAssessment
 import com.lhordkent.drivealert.postauth.AlertEvent
+import com.lhordkent.drivealert.postauth.AlertHistoryFilter
 import com.lhordkent.drivealert.postauth.AlertHistoryInsights
-import com.lhordkent.drivealert.postauth.MonitoringSessionSummary
 import com.lhordkent.drivealert.postauth.MonitoringScenario
 import com.lhordkent.drivealert.postauth.SharingState
 import com.lhordkent.drivealert.postauth.Stage3SyncRecord
@@ -325,14 +325,14 @@ private fun AvailabilityRow(label: String, available: Boolean) {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun AlertHistoryScreen(
     events: List<AlertEvent>,
     syncRecords: List<Stage3SyncRecord>,
-    selectedFilter: WarningStage?,
-    onFilterSelected: (WarningStage?) -> Unit,
+    selectedFilter: AlertHistoryFilter,
+    onFilterSelected: (AlertHistoryFilter) -> Unit,
     insights: AlertHistoryInsights = AlertHistoryInsights(),
-    sessions: List<MonitoringSessionSummary> = emptyList(),
     errorMessage: String? = null,
     isLoading: Boolean = false,
     onClearHistory: () -> Unit = {},
@@ -342,7 +342,8 @@ fun AlertHistoryScreen(
     onEventSelected: (String) -> Unit,
 ) {
     val today = LocalDate.now()
-    val filtered = events.filter { selectedFilter == null || it.stage == selectedFilter }.sortedByDescending { it.occurredAt }
+    val stageFilter = selectedFilter.stage
+    val filtered = events.filter { stageFilter == null || it.stage == stageFilter }.sortedByDescending { it.occurredAt }
 
     Column {
         HistoryFeedback(historyError, historyMessage)
@@ -364,13 +365,12 @@ fun AlertHistoryScreen(
             Text("Sharing totals count Stage 3 records, not individual alerts.", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
         }
         Spacer(Modifier.height(20.dp))
-        Row(
-            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            AlertFilterChip("All", selectedFilter == null) { onFilterSelected(null) }
-            WarningStage.values().forEach { stage ->
-                AlertFilterChip(stage.label, selectedFilter == stage) { onFilterSelected(stage) }
+            AlertHistoryFilter.entries.forEach { filter ->
+                AlertFilterChip(filter.label, selectedFilter == filter) { onFilterSelected(filter) }
             }
         }
         Spacer(Modifier.height(20.dp))
@@ -378,6 +378,8 @@ fun AlertHistoryScreen(
             EmptyState("Alert history unavailable", errorMessage)
         } else if (isLoading) {
             EmptyState("Loading alert history", "Your locally stored records will appear here shortly.")
+        } else if (selectedFilter == AlertHistoryFilter.SYNCED) {
+            SyncedStage3History(syncRecords, today)
         } else if (filtered.isEmpty() && events.isEmpty()) {
             EmptyState("No alert history", "New confirmed events will appear here after monitoring. Older history may have been removed by your retention setting.")
         } else if (filtered.isEmpty()) {
@@ -388,13 +390,41 @@ fun AlertHistoryScreen(
                 dateEvents.forEach { event ->
                     AlertEventRow(
                         event,
-                        session = sessions.firstOrNull { it.id == event.sessionId },
                         onClick = { onEventSelected(event.id) },
                     )
                 }
                 Spacer(Modifier.height(10.dp))
             }
         }
+    }
+}
+
+private val syncedAlertTimeFormatter = DateTimeFormatter.ofPattern("h:mm:ss a")
+
+@Composable
+private fun SyncedStage3History(records: List<Stage3SyncRecord>, today: LocalDate) {
+    val syncedRecords = records.filter { it.sharingState == SharingState.SHARED }
+        .map { record -> record to (record.periodEndedAt ?: record.occurredAt) }
+        .sortedByDescending { (_, time) -> time }
+
+    if (syncedRecords.isEmpty()) {
+        EmptyState("No synced alerts yet", "Stage 3 records appear here after they sync for Trusted Contacts.")
+        return
+    }
+
+    syncedRecords.groupBy { (_, time) -> time.toLocalDate() }.forEach { (date, dateRecords) ->
+        SectionTitle(relativeDate(date, today), Modifier.padding(top = 8.dp, bottom = 4.dp))
+        dateRecords.forEach { (record, time) ->
+            Column(Modifier.fillMaxWidth().padding(vertical = 10.dp)) {
+                Text(record.kind.label, style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+                Text(time.format(syncedAlertTimeFormatter), style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                if (record.signs.isNotEmpty()) {
+                    Spacer(Modifier.height(7.dp))
+                    Text(record.signs.joinToString { it.label }, style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
+                }
+            }
+        }
+        Spacer(Modifier.height(10.dp))
     }
 }
 
@@ -431,7 +461,6 @@ private fun AlertFilterChip(label: String, selected: Boolean, onClick: () -> Uni
 @Composable
 fun AlertEventRow(
     event: AlertEvent,
-    session: MonitoringSessionSummary? = null,
     onClick: () -> Unit,
 ) {
     Column(
@@ -448,10 +477,6 @@ fun AlertEventRow(
         }
         Spacer(Modifier.height(7.dp))
         Text(event.signs.joinToString { it.label }, style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
-        session?.let {
-            Spacer(Modifier.height(4.dp))
-            Text("Session ${it.id.take(8)}", style = MaterialTheme.typography.bodySmall, color = TextMuted)
-        }
     }
 }
 
@@ -459,7 +484,6 @@ fun AlertEventRow(
 fun AlertDetailScreen(
     event: AlertEvent,
     onBack: () -> Unit,
-    session: MonitoringSessionSummary? = null,
     syncRecords: List<Stage3SyncRecord> = emptyList(),
     onDelete: () -> Unit = {},
     canDelete: Boolean = true,
@@ -477,7 +501,6 @@ fun AlertDetailScreen(
         SectionTitle("Event information")
         Spacer(Modifier.height(8.dp))
         KeyValueRow("Detected visible sign(s)", event.signs.joinToString { it.label })
-        KeyValueRow("Monitoring session", session?.let { "${it.id.take(8)} (${it.status})" } ?: "Unavailable")
         KeyValueRow("Warning output", when (event.alarmTriggered) {
             true -> "Triggered"
             false -> "Not delivered"
@@ -526,37 +549,14 @@ fun AlertDetailScreen(
 
 @Composable
 fun Stage3SyncRecordDetailScreen(record: Stage3SyncRecord, onBack: () -> Unit, onDelete: () -> Unit = {}, deleteEnabled: Boolean = true) {
-    ScrollableScreen(title = "Shared Record", onBack = onBack) {
-        HistoryDeleteButton("Delete record", "Remove this shared record only from your history on this phone? The driver's record and other contacts' history are kept.", enabled = deleteEnabled, onConfirm = onDelete)
+    ScrollableScreen(title = "Shared alert", onBack = onBack) {
+        GroupSurface {
+            KeyValueRow("Driver", record.sourceDriverName.orEmpty().ifBlank { "DriveAlert Driver" })
+            KeyValueRow("Alert time", record.occurredAt.format(sharedAlertDateTimeFormatter))
+            KeyValueRow("Detected signs", record.signs.joinToString { it.label }.ifBlank { "No recognized signs" })
+        }
         Spacer(Modifier.height(20.dp))
-        Text(record.occurredAt.format(DateTimeFormatter.ofPattern("MMMM d, yyyy 'at' h:mm a")), style = MaterialTheme.typography.titleLarge, color = TextPrimary)
-        record.sourceDriverName?.let {
-            Spacer(Modifier.height(4.dp))
-            Text("Shared by $it", style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
-        }
-        Spacer(Modifier.height(24.dp))
-        SectionTitle("Stage 3 synchronization")
-        Spacer(Modifier.height(8.dp))
-        KeyValueRow("Record type", record.kind.label)
-        KeyValueRow("Events counted in this period", record.eventCount.toString())
-        Text("This is one Stage 3 record. The event count covers its warning period; it is not the number of shares or all alerts in the session.", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
-        KeyValueRow("Detected visible sign(s)", record.signs.joinToString { it.label })
-        Row(Modifier.fillMaxWidth().padding(vertical = 7.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            Text("Warning Stage", style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
-            StagePill(WarningStage.STAGE_3)
-        }
-        Spacer(Modifier.height(18.dp))
-        SharingPill(record.sharingState)
-        record.receivedAt?.let {
-            Spacer(Modifier.height(8.dp))
-            Text("Received ${it.format(DateTimeFormatter.ofPattern("MMMM d, yyyy 'at' h:mm a"))}", style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
-            if (java.time.Duration.between(record.occurredAt, it).toMinutes() > 5) {
-                Spacer(Modifier.height(6.dp))
-                StatusPill("Delayed synchronization", StatusTone.INFO)
-            }
-        }
-        Spacer(Modifier.height(18.dp))
-        Text("This record reports a Stage 3 transition or continued Stage 3 period. It is an intervention record, not a diagnosis or measurement of drowsiness severity.", style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
+        HistoryDeleteButton("Delete record", "Remove this shared record only from your history on this phone? The driver's record and other contacts' history are kept.", enabled = deleteEnabled, onConfirm = onDelete)
         Spacer(Modifier.height(24.dp))
     }
 }

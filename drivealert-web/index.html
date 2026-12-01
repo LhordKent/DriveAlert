@@ -4,6 +4,14 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="theme-color" content="#121011" />
+    <script>
+      try {
+        if (localStorage.getItem('drivealert.appearance') === 'light') {
+          document.documentElement.dataset.appearance = 'light'
+          document.querySelector('meta[name="theme-color"]').content = '#F8F5F4'
+        }
+      } catch {}
+    </script>
     <meta name="description" content="DriveAlert Trusted Contact portal for reviewing alerts shared by approved Drivers." />
     <link rel="icon" type="image/png" href="/drivealert-logo.png" />
     <title>DriveAlert Trusted Contact</title>

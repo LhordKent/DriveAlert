@@ -37,7 +37,7 @@ async function claim(owner) {
   batch.set(doc(owner.db, "deviceCredentials", `${DEVICE}__${owner.uid}`), credential(owner, owner));
   return batch.commit();
 }
-async function invite(owner, driver, operation = "activation-1") {
+async function invite(owner, driver, operation = "activation-1", activate = false) {
   const membership = doc(owner.db, "deviceDriverAccess", `${DEVICE}__${driver.uid}`);
   const event = doc(owner.db, "users", owner.uid, "deviceSubscriptionEvents", operation);
   await runTransaction(owner.db, async tx => {
@@ -45,14 +45,51 @@ async function invite(owner, driver, operation = "activation-1") {
     const existingEvent = await tx.get(event);
     if (existingEvent.exists()) return;
     if (["PENDING", "ACTIVE"].includes(old.data()?.status)) throw new Error("Already invited");
-    const revision = (old.data()?.revision || 0) + 1;
+    const serial = (old.data()?.revision || 0) + 1;
     tx.set(event, { deviceId: DEVICE, ownerUserId: owner.uid, driverUserId: driver.uid, mode: "SIMULATED", kind: "ACTIVATION", createdAt: serverTimestamp() });
     tx.set(membership, { deviceId: DEVICE, ownerUserId: owner.uid, ownerDisplayName: owner.name, driverUserId: driver.uid, driverDisplayName: driver.name,
-      deviceDisplayName: "Family DriveAlert", status: "PENDING", revision, targetConnectionCode: driver.code,
-      requestedAt: serverTimestamp(), acceptedAt: null, endedAt: null, billingMode: "SIMULATED", demoActivationId: operation });
-    tx.set(doc(owner.db, "deviceCredentials", `${DEVICE}__${driver.uid}`), credential(owner, driver, revision));
+      deviceDisplayName: "Family DriveAlert", status: activate ? "ACTIVE" : "PENDING", revision: serial + (activate ? 1 : 0), targetConnectionCode: driver.code,
+      requestedAt: serverTimestamp(), acceptedAt: activate ? serverTimestamp() : null, endedAt: null, billingMode: "SIMULATED", demoActivationId: operation });
+    tx.set(doc(owner.db, "deviceCredentials", `${DEVICE}__${driver.uid}`), credential(owner, driver, serial));
   });
 }
+async function seedAccess(owner, driver, operation = "activation-1", activate = false) {
+  const membership = doc(owner.db, "deviceDriverAccess", `${DEVICE}__${driver.uid}`);
+  const serial = ((await getDoc(membership)).data()?.revision || 0) + 1;
+  const root = `projects/${PROJECT}/databases/(default)/documents`;
+  const entries = [
+    [`users/${owner.uid}/deviceSubscriptionEvents/${operation}`, {
+      deviceId: DEVICE, ownerUserId: owner.uid, driverUserId: driver.uid, mode: "SIMULATED", kind: "ACTIVATION",
+    }, ["createdAt"]],
+    [`deviceDriverAccess/${DEVICE}__${driver.uid}`, {
+      deviceId: DEVICE, ownerUserId: owner.uid, ownerDisplayName: owner.name, driverUserId: driver.uid,
+      driverDisplayName: driver.name, deviceDisplayName: "Family DriveAlert", status: activate ? "ACTIVE" : "PENDING",
+      revision: serial + (activate ? 1 : 0), targetConnectionCode: driver.code,
+      ...(activate ? {} : { acceptedAt: null }), endedAt: null, billingMode: activate ? "MAYA_SANDBOX" : "SIMULATED",
+      demoActivationId: operation,
+    }, activate ? ["requestedAt", "acceptedAt"] : ["requestedAt"]],
+    [`deviceCredentials/${DEVICE}__${driver.uid}`, {
+      deviceId: DEVICE, ownerUserId: owner.uid, driverUserId: driver.uid, accountId: accountId(driver.uid),
+      secret: KEY, kind: "DRIVER", serial, certificate: "CD".repeat(32),
+    }, ["createdAt"]],
+  ];
+  const writes = entries.map(([path, fields, times]) => ({
+    update: {
+      name: `${root}/${path}`,
+      fields: Object.fromEntries(Object.entries(fields).map(([key, value]) => [key,
+        value === null ? { nullValue: null } : typeof value === "number" ? { integerValue: String(value) } : { stringValue: value },
+      ])),
+    },
+    updateTransforms: times.map(fieldPath => ({ fieldPath, setToServerValue: "REQUEST_TIME" })),
+  }));
+  const response = await fetch(`http://${FIRESTORE}/v1/${root}:commit`, {
+    method: "POST",
+    headers: { Authorization: "Bearer owner", "content-type": "application/json" },
+    body: JSON.stringify({ writes }),
+  });
+  assert(response.ok, await response.text());
+}
+
 async function transition(actor, driver, status) {
   const ref = doc(actor.db, "deviceDriverAccess", `${DEVICE}__${driver.uid}`);
   await runTransaction(actor.db, async tx => {
@@ -61,7 +98,7 @@ async function transition(actor, driver, status) {
   });
 }
 
-describe("DriveAlert device ownership and simulated subscriptions", () => {
+describe("DriveAlert device ownership and sandbox access", () => {
   beforeEach(async () => {
     await fetch(`http://${FIRESTORE}/emulator/v1/projects/${PROJECT}/databases/(default)/documents`, { method: "DELETE" });
     await fetch(`http://${AUTH}/emulator/v1/projects/${PROJECT}/accounts`, { method: "DELETE" });
@@ -97,8 +134,8 @@ describe("DriveAlert device ownership and simulated subscriptions", () => {
     assert.equal((await getDoc(doc(driver.db, "deviceDriverAccess", `${DEVICE}__${driver.uid}`))).exists(), false);
     assert.equal((await getDoc(doc(owner.db, "users", owner.uid, "deviceSubscriptionEvents", "new-op"))).exists(), false);
   });
-  it("creates a single demo activation on retries and hides credentials until acceptance", async () => {
-    const owner = await client("Owner"), driver = await client("Driver"); await claim(owner); await invite(owner, driver); await invite(owner, driver);
+  it("hides an existing pending credential until acceptance", async () => {
+    const owner = await client("Owner"), driver = await client("Driver"); await claim(owner); await seedAccess(owner, driver);
     assert.equal((await getDoc(doc(owner.db, "deviceDriverAccess", `${DEVICE}__${driver.uid}`))).data().revision, 1);
     await assert.rejects(getDoc(doc(driver.db, "deviceCredentials", `${DEVICE}__${driver.uid}`)));
     await transition(driver, driver, "ACTIVE");
@@ -109,15 +146,48 @@ describe("DriveAlert device ownership and simulated subscriptions", () => {
     await assert.rejects(setDoc(doc(owner.db, "users", owner.uid, "deviceSubscriptionEvents", "orphan"), {
       deviceId: DEVICE, ownerUserId: owner.uid, driverUserId: driver.uid, mode: "SIMULATED", kind: "ACTIVATION", createdAt: serverTimestamp() }));
   });
-  it("prevents outsiders and the owner from accepting for the target", async () => {
+  it("lets the primary driver activate a legacy invitation without a second event and denies outsiders", async () => {
     const owner = await client("Owner"), driver = await client("Driver"), outsider = await client("Outsider");
-    await claim(owner); await invite(owner, driver);
-    await assert.rejects(transition(owner, driver, "ACTIVE"));
+    await claim(owner); await seedAccess(owner, driver);
     await assert.rejects(transition(outsider, driver, "ACTIVE"));
-    await transition(driver, driver, "ACTIVE");
+    await transition(owner, driver, "ACTIVE");
+    const member = (await getDoc(doc(driver.db, "deviceDriverAccess", `${DEVICE}__${driver.uid}`))).data();
+    assert.equal(member.status, "ACTIVE");
+    assert.equal(member.demoActivationId, "activation-1");
+    assert.equal((await getDoc(doc(driver.db, "deviceCredentials", `${DEVICE}__${driver.uid}`))).data().serial, 1);
+  });
+  it("preserves sandbox credential permissions across removal and re-add", async () => {
+    const owner = await client("Owner"), driver = await client("Driver"), outsider = await client("Outsider");
+    await claim(owner);
+    await assert.rejects(invite(outsider, driver, "unauthorized", true));
+    await seedAccess(owner, driver, "automatic-1", true);
+    const ref = doc(driver.db, "deviceDriverAccess", `${DEVICE}__${driver.uid}`);
+    const secret = doc(driver.db, "deviceCredentials", `${DEVICE}__${driver.uid}`);
+    const first = (await getDoc(ref)).data();
+    assert.equal(first.status, "ACTIVE");
+    assert.equal(first.revision, 2);
+    assert(first.acceptedAt.isEqual(first.requestedAt));
+    assert.equal((await getDoc(secret)).data().serial, 1);
+    await assert.rejects(transition(driver, driver, "DECLINED"));
+    await transition(owner, driver, "REMOVED");
+    await assert.rejects(getDoc(secret));
+    await seedAccess(owner, driver, "automatic-2", true);
+    assert.equal((await getDoc(ref)).data().revision, 5);
+    assert.equal((await getDoc(secret)).data().serial, 4);
+    await transition(driver, driver, "LEFT");
+    await assert.rejects(getDoc(secret));
+  });
+  it("allows only the server to create new payment grants and keeps receipts private", async () => {
+    const owner = await client("Owner"), driver = await client("Driver");
+    await claim(owner);
+    await assert.rejects(invite(owner, driver, "automatic", true));
+    const payment = doc(owner.db, "deviceOwnership", DEVICE, "sandboxPayments", "receipt");
+    await assert.rejects(setDoc(payment, { amountCentavos: 50000 }));
+    await assert.rejects(getDoc(payment));
+    await assert.rejects(setDoc(doc(owner.db, "sandboxCheckouts", "order"), { status: "SUCCEEDED" }));
   });
   it("requires Driver capability and active account status on acceptance", async () => {
-    const owner = await client("Owner"), driver = await client("Trusted", "TRUSTED_CONTACT"); await claim(owner); await invite(owner, driver);
+    const owner = await client("Owner"), driver = await client("Trusted", "TRUSTED_CONTACT"); await claim(owner); await seedAccess(owner, driver);
     await assert.rejects(transition(driver, driver, "ACTIVE"));
     await updateDoc(doc(driver.db, "users", driver.uid), { userRole: "BOTH", accountStatus: "DEACTIVATED" });
     await assert.rejects(transition(driver, driver, "ACTIVE"));
@@ -125,26 +195,26 @@ describe("DriveAlert device ownership and simulated subscriptions", () => {
     await transition(driver, driver, "ACTIVE");
   });
   it("preserves terminal states against stale acceptance and permits a fresh activation", async () => {
-    const owner = await client("Owner"), driver = await client("Driver"); await claim(owner); await invite(owner, driver);
+    const owner = await client("Owner"), driver = await client("Driver"); await claim(owner); await seedAccess(owner, driver);
     await transition(owner, driver, "CANCELLED");
     await assert.rejects(transition(driver, driver, "ACTIVE"));
-    await invite(owner, driver, "activation-2"); await transition(driver, driver, "ACTIVE");
+    await seedAccess(owner, driver, "activation-2"); await transition(driver, driver, "ACTIVE");
     assert.equal((await getDoc(doc(driver.db, "deviceCredentials", `${DEVICE}__${driver.uid}`))).data().serial, 3);
     await transition(owner, driver, "REMOVED");
     await assert.rejects(getDoc(doc(driver.db, "deviceCredentials", `${DEVICE}__${driver.uid}`)));
     await assert.rejects(transition(driver, driver, "ACTIVE"));
   });
   it("allows recipient decline/leave but not deletion or identity/revision forgery", async () => {
-    const owner = await client("Owner"), driver = await client("Driver"); await claim(owner); await invite(owner, driver);
+    const owner = await client("Owner"), driver = await client("Driver"); await claim(owner); await seedAccess(owner, driver);
     const ref = doc(driver.db, "deviceDriverAccess", `${DEVICE}__${driver.uid}`);
     await assert.rejects(updateDoc(ref, { status: "ACTIVE", revision: 99, acceptedAt: serverTimestamp() }));
     await assert.rejects(updateDoc(ref, { ownerUserId: driver.uid }));
-    await transition(driver, driver, "DECLINED"); await invite(owner, driver, "again");
+    await transition(driver, driver, "DECLINED"); await seedAccess(owner, driver, "again");
     await transition(driver, driver, "ACTIVE"); await transition(driver, driver, "LEFT");
     await assert.rejects(deleteDoc(ref));
   });
   it("matches the exact management queries and denies collection-wide access", async () => {
-    const owner = await client("Owner"), driver = await client("Driver"), outsider = await client("Other"); await claim(owner); await invite(owner, driver);
+    const owner = await client("Owner"), driver = await client("Driver"), outsider = await client("Other"); await claim(owner); await seedAccess(owner, driver);
     assert.equal((await getDocs(query(collection(owner.db, "deviceOwnership"), where("ownerUserId", "==", owner.uid)))).size, 1);
     assert.equal((await getDocs(query(collection(owner.db, "deviceDriverAccess"), where("ownerUserId", "==", owner.uid)))).size, 1);
     assert.equal((await getDocs(query(collection(driver.db, "deviceDriverAccess"), where("driverUserId", "==", driver.uid)))).size, 1);
@@ -152,7 +222,7 @@ describe("DriveAlert device ownership and simulated subscriptions", () => {
     await assert.rejects(getDocs(collection(owner.db, "deviceCredentials")));
   });
   it("keeps demo activation events immutable", async () => {
-    const owner = await client("Owner"), driver = await client("Driver"); await claim(owner); await invite(owner, driver);
+    const owner = await client("Owner"), driver = await client("Driver"); await claim(owner); await seedAccess(owner, driver);
     const event = doc(owner.db, "users", owner.uid, "deviceSubscriptionEvents", "activation-1");
     await assert.rejects(updateDoc(event, { mode: "PAID" })); await assert.rejects(deleteDoc(event));
     await assert.rejects(getDoc(doc(driver.db, "users", owner.uid, "deviceSubscriptionEvents", "activation-1")));

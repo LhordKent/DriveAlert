@@ -1,40 +1,72 @@
 package com.lhordkent.drivealert.ui.theme
 
-import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.staticCompositionLocalOf
 
-private val DriveAlertColors = darkColorScheme(
-    primary = DriveRed,
-    onPrimary = TextPrimary,
-    primaryContainer = DriveRedSoft,
-    onPrimaryContainer = TextPrimary,
-    secondary = Info,
-    onSecondary = Ink,
-    secondaryContainer = InfoSoft,
-    onSecondaryContainer = TextPrimary,
-    tertiary = Warning,
-    background = Ink,
-    onBackground = TextPrimary,
-    surface = Surface,
-    onSurface = TextPrimary,
-    surfaceVariant = SurfaceStrong,
-    onSurfaceVariant = TextSecondary,
-    outline = Border,
-    outlineVariant = BorderSoft,
-    error = DriveRed,
-    onError = TextPrimary,
+private fun DriveAlertPalette.colorScheme(base: ColorScheme) = base.copy(
+    primary = action,
+    onPrimary = OnDriveRed,
+    primaryContainer = signalSoft,
+    onPrimaryContainer = textPrimary,
+    inversePrimary = signal,
+    secondary = info,
+    onSecondary = ink,
+    secondaryContainer = infoSoft,
+    onSecondaryContainer = textPrimary,
+    tertiary = warning,
+    onTertiary = ink,
+    tertiaryContainer = warningSoft,
+    onTertiaryContainer = warning,
+    background = ink,
+    onBackground = textPrimary,
+    surface = surface,
+    onSurface = textPrimary,
+    surfaceVariant = surfaceStrong,
+    onSurfaceVariant = textSecondary,
+    surfaceTint = action,
+    surfaceBright = surface,
+    surfaceDim = ink,
+    surfaceContainerLowest = ink,
+    surfaceContainerLow = inkRaised,
+    surfaceContainer = surface,
+    surfaceContainerHigh = surfaceStrong,
+    surfaceContainerHighest = surfaceStrong,
+    inverseSurface = textPrimary,
+    inverseOnSurface = ink,
+    outline = border,
+    outlineVariant = borderSoft,
+    error = signal,
+    onError = if (this == DarkPalette) ink else OnDriveRed,
+    errorContainer = signalSoft,
+    onErrorContainer = signal,
 )
+
+private val DarkColorScheme = DarkPalette.colorScheme(darkColorScheme())
+private val LightColorScheme = LightPalette.colorScheme(lightColorScheme())
+
+internal data class Appearance(val darkTheme: Boolean, val onChange: ((Boolean) -> Unit)?)
+
+internal val LocalAppearance = staticCompositionLocalOf { Appearance(darkTheme = true, onChange = null) }
 
 @Composable
 fun DriveAlertTheme(
-    @Suppress("UNUSED_PARAMETER") darkTheme: Boolean = isSystemInDarkTheme(),
+    darkTheme: Boolean = true,
+    onDarkThemeChange: ((Boolean) -> Unit)? = null,
     content: @Composable () -> Unit,
 ) {
-    MaterialTheme(
-        colorScheme = DriveAlertColors,
-        typography = Typography,
-        content = content,
-    )
+    CompositionLocalProvider(
+        LocalAppearance provides Appearance(darkTheme, onDarkThemeChange),
+        LocalPalette provides if (darkTheme) DarkPalette else LightPalette,
+    ) {
+        MaterialTheme(
+            colorScheme = if (darkTheme) DarkColorScheme else LightColorScheme,
+            typography = Typography,
+            content = content,
+        )
+    }
 }

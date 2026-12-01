@@ -2,9 +2,9 @@ import { serviceAccessToken } from './auth'
 import type { ApprovedConnection, Env, StageRecord } from './types'
 
 type FirestoreValue = Record<string, unknown>
-interface FirestoreDocument { name: string; fields?: Record<string, FirestoreValue> }
+export interface FirestoreDocument { name: string; fields?: Record<string, FirestoreValue> }
 
-function text(value: FirestoreValue | undefined): string {
+export function text(value: FirestoreValue | undefined): string {
   return typeof value?.stringValue === 'string' ? value.stringValue : ''
 }
 function integer(value: FirestoreValue | undefined): number {
@@ -15,7 +15,7 @@ function timestamp(value: FirestoreValue | undefined): number {
   return typeof raw === 'string' ? Date.parse(raw) : Number.NaN
 }
 
-async function googleFetch(env: Env, url: string, init?: RequestInit): Promise<Response> {
+export async function googleFetch(env: Env, url: string, init?: RequestInit): Promise<Response> {
   const token = await serviceAccessToken(env)
   return fetch(url, { ...init, headers: { ...init?.headers, authorization: `Bearer ${token}` } })
 }

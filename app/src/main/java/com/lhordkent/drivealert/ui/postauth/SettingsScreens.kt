@@ -7,6 +7,8 @@ import android.os.Build
 import android.provider.Settings
 import androidx.core.content.ContextCompat
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -14,6 +16,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
@@ -37,18 +40,19 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
-import com.lhordkent.drivealert.BuildConfig
+import com.lhordkent.drivealert.auth.AuthValidation
 import com.lhordkent.drivealert.data.connection.ConnectionCode
+import com.lhordkent.drivealert.data.profile.UserProfileUpdate
 import com.lhordkent.drivealert.monitoring.WarningDeliveryStatus
 import com.lhordkent.drivealert.postauth.NotificationPreferences
 import com.lhordkent.drivealert.postauth.PreferredVolume
 import com.lhordkent.drivealert.postauth.UserView
 import com.lhordkent.drivealert.postauth.WarningSound
-import com.lhordkent.drivealert.postauth.WarningStage
 import com.lhordkent.drivealert.ui.auth.AuthTextField
 import com.lhordkent.drivealert.ui.theme.Border
 import com.lhordkent.drivealert.ui.theme.DriveRed
 import com.lhordkent.drivealert.ui.theme.DriveRedSoft
+import com.lhordkent.drivealert.ui.theme.LocalAppearance
 import com.lhordkent.drivealert.ui.theme.Success
 import com.lhordkent.drivealert.ui.theme.TextMuted
 import com.lhordkent.drivealert.ui.theme.TextPrimary
@@ -66,7 +70,7 @@ fun SettingsScreen(
     onLogout: () -> Unit,
     onHistory: () -> Unit = {},
     onMonitoringLogs: () -> Unit = {},
-    onMonitoringActivity: () -> Unit = {},
+    onMonitoringActivity: (() -> Unit)? = null,
     onSubscriptions: () -> Unit = {},
 ) {
     var confirmLogout by rememberSaveable { mutableStateOf(false) }
@@ -82,9 +86,32 @@ fun SettingsScreen(
     Spacer(Modifier.height(22.dp))
     SectionTitle("Account and preferences")
     SettingsRow("Account", onAccount, supportingText = "Name and signed-in email")
+    val appearance = LocalAppearance.current
+    appearance.onChange?.let { onChange ->
+        Text("Appearance", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
+        Row(
+            Modifier.fillMaxWidth().selectableGroup(),
+            horizontalArrangement = Arrangement.spacedBy(20.dp),
+        ) {
+            for ((label, dark) in listOf("Light" to false, "Dark" to true)) {
+                Row(
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .selectable(appearance.darkTheme == dark, role = Role.RadioButton, onClick = { onChange(dark) }),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    RadioButton(selected = appearance.darkTheme == dark, onClick = null)
+                    Text(label, color = TextPrimary)
+                }
+            }
+        }
+    }
     if (isDriver) SettingsRow("Setup & Device", onSetupDevice, supportingText = "Connection, camera alignment, and notification readiness")
-    if (isDriver) SettingsRow("Subscriptions & Drivers", onSubscriptions, supportingText = "Demo subscriptions, additional drivers, and device invitations")
-    if (isDriver) SettingsRow("Monitoring Activity", onMonitoringActivity, supportingText = "Current monitoring status and detected signs")
+    if (isDriver) SettingsRow("Additional Drivers", onSubscriptions, supportingText = "Manage drivers and shared device access")
+    if (isDriver && onMonitoringActivity != null) {
+        SettingsRow("Monitoring Activity", onMonitoringActivity, supportingText = "Current monitoring status and detected signs")
+    }
     SettingsRow("History & Storage", onHistory, supportingText = "Automatic deletion and history retention on this phone")
     if (isDriver) SettingsRow("Monitoring Logs", onMonitoringLogs, supportingText = "Session timeline, sign values, alarm results and log deletion")
     SettingsRow("Notifications", onNotifications, supportingText = "Choose which interface updates are enabled")
@@ -109,6 +136,7 @@ fun AccountScreen(
     firstName: String,
     middleName: String,
     lastName: String,
+    suffix: String,
     phoneNumber: String,
     displayName: String,
     email: String,
@@ -117,7 +145,7 @@ fun AccountScreen(
     isProfileUpdating: Boolean,
     profileUpdateSuccessMessage: String?,
     profileUpdateErrorMessage: String?,
-    onUpdateProfile: (String, String, String, String) -> Unit,
+    onUpdateProfile: (UserProfileUpdate) -> Unit,
     onBack: () -> Unit,
 ) {
     val clipboard = LocalClipboardManager.current
@@ -127,15 +155,17 @@ fun AccountScreen(
     var draftFirstName by rememberSaveable { mutableStateOf(firstName) }
     var draftMiddleName by rememberSaveable { mutableStateOf(middleName) }
     var draftLastName by rememberSaveable { mutableStateOf(lastName) }
+    var draftSuffix by rememberSaveable { mutableStateOf(suffix) }
     var draftPhoneNumber by rememberSaveable { mutableStateOf(phoneNumber) }
     var attemptedSave by rememberSaveable { mutableStateOf(false) }
     val formattedCode = ConnectionCode.format(connectionCode)
 
-    LaunchedEffect(firstName, middleName, lastName, phoneNumber, editing) {
+    LaunchedEffect(firstName, middleName, lastName, suffix, phoneNumber, editing) {
         if (!editing) {
             draftFirstName = firstName
             draftMiddleName = middleName
             draftLastName = lastName
+            draftSuffix = suffix
             draftPhoneNumber = phoneNumber
         }
     }
@@ -173,9 +203,17 @@ fun AccountScreen(
             )
             Spacer(Modifier.height(12.dp))
             AuthTextField(
+                value = draftSuffix,
+                onValueChange = { draftSuffix = it },
+                label = "Suffix (optional)",
+                enabled = !isProfileUpdating,
+            )
+            Spacer(Modifier.height(12.dp))
+            AuthTextField(
                 value = draftPhoneNumber,
                 onValueChange = { draftPhoneNumber = it },
-                label = "Phone number (optional)",
+                label = "Phone number",
+                error = if (attemptedSave) AuthValidation.phoneError(draftPhoneNumber) else null,
                 enabled = !isProfileUpdating,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
             )
@@ -193,6 +231,7 @@ fun AccountScreen(
                         draftFirstName = firstName
                         draftMiddleName = middleName
                         draftLastName = lastName
+                        draftSuffix = suffix
                         draftPhoneNumber = phoneNumber
                         attemptedSave = false
                         editing = false
@@ -204,8 +243,18 @@ fun AccountScreen(
                     text = if (isProfileUpdating) "Saving…" else "Save changes",
                     onClick = {
                         attemptedSave = true
-                        if (draftFirstName.isNotBlank() && draftLastName.isNotBlank()) {
-                            onUpdateProfile(draftFirstName, draftMiddleName, draftLastName, draftPhoneNumber)
+                        if (draftFirstName.isNotBlank() && draftLastName.isNotBlank() &&
+                            AuthValidation.phoneError(draftPhoneNumber) == null
+                        ) {
+                            onUpdateProfile(
+                                UserProfileUpdate(
+                                    firstName = draftFirstName,
+                                    middleName = draftMiddleName,
+                                    lastName = draftLastName,
+                                    phoneNumber = draftPhoneNumber,
+                                    suffix = draftSuffix,
+                                ),
+                            )
                         }
                     },
                     modifier = Modifier.weight(1f),
@@ -217,7 +266,7 @@ fun AccountScreen(
             HorizontalDivider(color = Border)
             KeyValueRow("Email", email.ifBlank { "Not available" })
             HorizontalDivider(color = Border)
-            KeyValueRow("Phone", phoneNumber.ifBlank { "Not provided" })
+            KeyValueRow("Phone number", phoneNumber.ifBlank { "Not provided" })
             Spacer(Modifier.height(18.dp))
             SecondaryButton(
                 text = "Edit profile",
@@ -361,9 +410,15 @@ fun NotificationSettingsScreen(
 }
 
 @Composable
-private fun PreferenceSwitch(title: String, body: String, checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
+private fun PreferenceSwitch(
+    title: String,
+    body: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    enabled: Boolean = true,
+) {
     Row(
-        modifier = Modifier.fillMaxWidth().clickable(role = Role.Switch) { onCheckedChange(!checked) }.padding(vertical = 14.dp),
+        modifier = Modifier.fillMaxWidth().clickable(enabled = enabled, role = Role.Switch) { onCheckedChange(!checked) }.padding(vertical = 14.dp),
         horizontalArrangement = Arrangement.spacedBy(16.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -375,6 +430,7 @@ private fun PreferenceSwitch(title: String, body: String, checked: Boolean, onCh
         Switch(
             checked = checked,
             onCheckedChange = onCheckedChange,
+            enabled = enabled,
             colors = SwitchDefaults.colors(checkedThumbColor = TextPrimary, checkedTrackColor = DriveRed),
         )
     }
@@ -388,13 +444,12 @@ fun WarningSoundScreen(
     onSoundSelected: (WarningSound) -> Unit,
     onVolumeSelected: (PreferredVolume) -> Unit,
     onBack: () -> Unit,
-    debugDelivery: WarningDeliveryStatus? = null,
-    onTestWarning: (WarningStage) -> Unit = {},
+    previewDelivery: WarningDeliveryStatus? = null,
     onPreviewSelection: (WarningSound, PreferredVolume) -> Unit = { _, _ -> },
 ) {
     ScrollableScreen(title = "Warning Sound", onBack = onBack) {
         Text(
-            "Choose the preferred sound and device volume. Each selection is played through the connected DriveAlert speaker so you can hear it immediately.",
+            "Select a sound or volume to preview it on your connected speaker.",
             style = MaterialTheme.typography.bodyMedium,
             color = TextSecondary,
         )
@@ -414,13 +469,7 @@ fun WarningSoundScreen(
                 onPreviewSelection(selectedSound, volume)
             }
         }
-        Spacer(Modifier.height(16.dp))
-        GroupSurface {
-            Text("Device application", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
-            Spacer(Modifier.height(5.dp))
-            Text("The selected sound and volume are saved and sent to the connected ESP32 for an immediate speaker preview. Previewing does not create an Alert or change the current Warning Stage.", style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
-        }
-        debugDelivery?.let { delivery ->
+        previewDelivery?.let { delivery ->
             Spacer(Modifier.height(8.dp))
             Text("Speaker preview: ${delivery.label}", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
         }
@@ -428,29 +477,7 @@ fun WarningSoundScreen(
         GroupSurface {
             Text("Minimum is enforced", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
             Spacer(Modifier.height(5.dp))
-            Text("The warning cannot be muted or reduced below Minimum during active monitoring. No fixed dBA value is assigned.", style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
-        }
-        if (BuildConfig.DEBUG) {
-            Spacer(Modifier.height(16.dp))
-            GroupSurface {
-                Text("Debug speaker test", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
-                Spacer(Modifier.height(5.dp))
-                Text(
-                    "Sends the selected sound and volume directly to the connected device. It does not create an Alert or change warning-stage state.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = TextSecondary,
-                )
-                Spacer(Modifier.height(12.dp))
-                val debugStages = listOf(
-                    WarningStage.STAGE_1 to "Test normal track (Stage 1)",
-                    WarningStage.STAGE_2 to "Test Stage 2 limitation",
-                    WarningStage.STAGE_3 to "Test mixed track (Stage 3)",
-                )
-                debugStages.forEach { (stage, label) ->
-                    SecondaryButton(label, { onTestWarning(stage) })
-                    Spacer(Modifier.height(8.dp))
-                }
-            }
+            Text("The warning cannot be muted or reduced below Minimum during active monitoring.", style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
         }
         Spacer(Modifier.height(24.dp))
     }

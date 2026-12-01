@@ -1,5 +1,8 @@
 package com.lhordkent.drivealert.detection.model
 
+internal const val MASK_ACTIVATE_THRESHOLD = 0.80f
+internal const val MASK_CLEAR_THRESHOLD = 0.50f
+
 data class FaceAttributeProbabilities(
     val leftEyeOpen: Float,
     val rightEyeOpen: Float,

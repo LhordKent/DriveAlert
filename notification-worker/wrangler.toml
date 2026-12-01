@@ -11,3 +11,8 @@ migrations_dir = "migrations"
 
 [vars]
 FIREBASE_PROJECT_ID = "drivealert-lhordkent"
+
+MAYA_SANDBOX_CREATE_ENABLED = "true"
+
+[triggers]
+crons = ["*/2 * * * *"]

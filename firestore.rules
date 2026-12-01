@@ -7,16 +7,18 @@ service cloud.firestore {
 
     function validProfile(data, userId) {
       return data.keys().hasOnly([
-          'uid', 'firstName', 'middleName', 'lastName', 'email', 'phoneNumber',
-          'userRole', 'accountStatus', 'registeredAt', 'deactivatedAt', 'connectionCode'
+          'uid', 'firstName', 'middleName', 'lastName', 'suffix', 'email', 'phoneNumber',
+          'userRole', 'accountStatus', 'registeredAt', 'deactivatedAt', 'connectionCode', 'emailDiscoveryEnabled'
         ])
         && data.uid == userId
         && data.uid is string
         && (!('firstName' in data) || data.firstName is string)
         && (!('middleName' in data) || data.middleName is string)
         && (!('lastName' in data) || data.lastName is string)
+        && (!('suffix' in data) || data.suffix is string)
         && (!('email' in data) || data.email is string)
         && (!('phoneNumber' in data) || data.phoneNumber is string)
+        && (!('emailDiscoveryEnabled' in data) || data.emailDiscoveryEnabled is bool)
         && (!('userRole' in data) || data.userRole in ['DRIVER', 'TRUSTED_CONTACT', 'BOTH'])
         && (!('accountStatus' in data) || data.accountStatus in ['ACTIVE', 'DEACTIVATED'])
         && (!('registeredAt' in data) || data.registeredAt is timestamp)
@@ -27,11 +29,25 @@ service cloud.firestore {
     function isConnectionParticipant(data) {
       return signedIn() && (request.auth.uid == data.driverUserId || request.auth.uid == data.trustedContactUserId);
     }
-    function isConnectionRecipient(data) {
-      return isConnectionParticipant(data) && request.auth.uid != data.requestedByUserId;
+    function hasConnectionRole(uid, role) {
+      return get(/databases/$(database)/documents/users/$(uid)).data.get('userRole', '') in [role, 'BOTH'];
     }
-    function isConnectionSender(data) {
-      return isConnectionParticipant(data) && request.auth.uid == data.requestedByUserId;
+    function isDriverInvitation(data) {
+      return data.requestedByUserId == data.driverUserId;
+    }
+    function isInvitationRecipient(data) {
+      return isDriverInvitation(data) && isSelf(data.trustedContactUserId)
+        && hasConnectionRole(data.trustedContactUserId, 'TRUSTED_CONTACT');
+    }
+    function validDriverInvitation(data) {
+      let targetCode = get(/databases/$(database)/documents/connectionCodes/$(data.targetConnectionCode));
+      return isSelf(data.driverUserId) && isDriverInvitation(data)
+        && hasConnectionRole(data.driverUserId, 'DRIVER')
+        && hasConnectionRole(data.trustedContactUserId, 'TRUSTED_CONTACT')
+        && data.status == 'PENDING' && data.requestedAt == request.time
+        && data.approvedAt == null && data.declinedAt == null && data.revokedAt == null
+        && data.targetConnectionCode.matches('^DA[23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{26}$')
+        && targetCode.data.active == true && targetCode.data.ownerUserId == data.trustedContactUserId;
     }
     function connectionIdIncludesCaller(connectionId) {
       return signedIn()
@@ -62,44 +78,31 @@ service cloud.firestore {
     function connectionParticipantsUnchanged() {
       return request.resource.data.connectionId == resource.data.connectionId
         && request.resource.data.driverUserId == resource.data.driverUserId
-        && request.resource.data.trustedContactUserId == resource.data.trustedContactUserId
-        && request.resource.data.driverName == resource.data.driverName
-        && request.resource.data.driverEmail == resource.data.driverEmail
-        && request.resource.data.trustedContactName == resource.data.trustedContactName
-        && request.resource.data.trustedContactEmail == resource.data.trustedContactEmail;
+        && request.resource.data.trustedContactUserId == resource.data.trustedContactUserId;
     }
     function validConnectionCreate(connectionId) {
       let data = request.resource.data;
-      let targetCode = get(/databases/$(database)/documents/connectionCodes/$(data.targetConnectionCode));
-      let expectedTarget = data.requestedByUserId == data.driverUserId
-        ? data.trustedContactUserId
-        : data.driverUserId;
       return connectionKeysValid(data)
         && data.connectionId == connectionId
         && connectionId == data.driverUserId + '__' + data.trustedContactUserId
         && data.driverUserId != data.trustedContactUserId
-        && data.requestedByUserId == request.auth.uid
-        && isConnectionParticipant(data)
-        && data.status == 'PENDING' && data.requestedAt == request.time
-        && data.approvedAt == null && data.declinedAt == null && data.revokedAt == null
-        && data.targetConnectionCode.matches('^DA[23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{26}$')
-        && targetCode.data.active == true && targetCode.data.ownerUserId == expectedTarget;
+        && validDriverInvitation(data);
     }
     function recipientApproves() {
       return resource.data.status == 'PENDING' && request.resource.data.status == 'APPROVED'
-        && isConnectionRecipient(resource.data)
+        && isInvitationRecipient(resource.data)
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'approvedAt'])
         && request.resource.data.approvedAt == request.time;
     }
     function recipientDeclines() {
       return resource.data.status == 'PENDING' && request.resource.data.status == 'DECLINED'
-        && isConnectionRecipient(resource.data)
+        && isInvitationRecipient(resource.data)
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'declinedAt'])
         && request.resource.data.declinedAt == request.time;
     }
     function senderCancels() {
       return resource.data.status == 'PENDING' && request.resource.data.status == 'REVOKED'
-        && isConnectionSender(resource.data)
+        && isDriverInvitation(resource.data) && isSelf(resource.data.driverUserId)
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'revokedAt'])
         && request.resource.data.revokedAt == request.time;
     }
@@ -110,27 +113,47 @@ service cloud.firestore {
         && request.resource.data.revokedAt == request.time;
     }
     function driverReRequests() {
-      let targetCode = get(/databases/$(database)/documents/connectionCodes/$(request.resource.data.targetConnectionCode));
-      return resource.data.status in ['DECLINED', 'REVOKED']
-        && isConnectionParticipant(resource.data)
-        && request.resource.data.status == 'PENDING'
-        && request.resource.data.requestedByUserId == request.auth.uid
-        && request.resource.data.requestedAt == request.time
-        && request.resource.data.approvedAt == null
-        && request.resource.data.declinedAt == null
-        && request.resource.data.revokedAt == null
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
-          'status', 'requestedByUserId', 'targetConnectionCode', 'requestedAt', 'approvedAt', 'declinedAt', 'revokedAt'
-        ])
-        && targetCode.data.active == true
-        && targetCode.data.ownerUserId == (request.auth.uid == resource.data.driverUserId
-          ? resource.data.trustedContactUserId
-          : resource.data.driverUserId);
+      let oldContactInvitation = resource.data.requestedByUserId == resource.data.trustedContactUserId;
+      let requestFields = [
+        'status', 'requestedByUserId', 'targetConnectionCode', 'requestedAt', 'approvedAt', 'declinedAt', 'revokedAt'
+      ];
+      return (resource.data.status in ['DECLINED', 'REVOKED']
+          || (resource.data.status == 'PENDING' && oldContactInvitation))
+        && validDriverInvitation(request.resource.data)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(
+          oldContactInvitation ? requestFields.concat(['driverName', 'driverEmail']) : requestFields);
+    }
+
+    match /pendingRegistrations/{userId} {
+      function validDraft(data) {
+        return data.keys().hasAll(['firstName', 'middleName', 'lastName', 'suffix', 'phoneNumber'])
+          && data.keys().hasOnly(['firstName', 'middleName', 'lastName', 'suffix', 'phoneNumber'])
+          && data.firstName is string && data.firstName.size() > 0
+          && data.middleName is string
+          && data.lastName is string && data.lastName.size() > 0
+          && data.suffix is string
+          && data.phoneNumber is string && data.phoneNumber.matches('^[0-9]{11}$');
+      }
+      allow create, update: if request.auth != null && request.auth.uid == userId
+        && request.auth.token.email is string && !signedIn() && validDraft(request.resource.data);
+      allow get: if isSelf(userId);
+      allow delete: if isSelf(userId) && existsAfter(/databases/$(database)/documents/users/$(userId));
+      allow list: if false;
     }
 
     match /users/{userId} {
+      function preservesRegistrationDraft() {
+        let path = /databases/$(database)/documents/pendingRegistrations/$(userId);
+        let data = request.resource.data;
+        return !exists(path) || matchesRegistrationDraft(data, get(path).data);
+      }
+      function matchesRegistrationDraft(profile, draft) {
+        return profile.firstName == draft.firstName && profile.lastName == draft.lastName
+          && profile.get('middleName', '') == draft.middleName && profile.get('suffix', '') == draft.suffix
+          && profile.phoneNumber == draft.phoneNumber && profile.userRole == 'TRUSTED_CONTACT';
+      }
       allow read: if isSelf(userId);
-      allow create: if isSelf(userId) && validProfile(request.resource.data, userId);
+      allow create: if isSelf(userId) && validProfile(request.resource.data, userId) && preservesRegistrationDraft();
       allow update: if isSelf(userId)
         && validProfile(request.resource.data, userId)
         && request.resource.data.uid == resource.data.uid
@@ -273,42 +296,27 @@ service cloud.firestore {
         && d.status in ['PENDING', 'ACTIVE', 'DECLINED', 'CANCELLED', 'REMOVED', 'LEFT']
         && d.revision is int && d.revision > 0 && d.targetConnectionCode is string
         && d.requestedAt is timestamp && (d.acceptedAt == null || d.acceptedAt is timestamp)
-        && (d.endedAt == null || d.endedAt is timestamp) && d.billingMode == 'SIMULATED'
+        && (d.endedAt == null || d.endedAt is timestamp) && d.billingMode in ['SIMULATED', 'MAYA_SANDBOX']
         && d.demoActivationId is string && d.demoActivationId.matches('^[a-zA-Z0-9-]{1,80}$');
-    }
-    function validDeviceInvitation(d) {
-      let code = get(/databases/$(database)/documents/connectionCodes/$(d.targetConnectionCode));
-      let event = getAfter(/databases/$(database)/documents/users/$(d.ownerUserId)/deviceSubscriptionEvents/$(d.demoActivationId));
-      let ownerProfile = get(/databases/$(database)/documents/users/$(d.ownerUserId));
-      return ownsDevice(d.deviceId) && activeDeviceDriver(request.auth.uid) && d.ownerUserId == request.auth.uid
-        && d.status == 'PENDING' && d.requestedAt == request.time && d.acceptedAt == null && d.endedAt == null
-        && code.data.active == true && code.data.ownerUserId == d.driverUserId
-        && d.driverDisplayName == code.data.displayName
-        && d.ownerDisplayName == get(/databases/$(database)/documents/connectionCodes/$(ownerProfile.data.connectionCode)).data.displayName
-        && d.deviceDisplayName == get(/databases/$(database)/documents/deviceOwnership/$(d.deviceId)).data.displayName
-        && !exists(/databases/$(database)/documents/users/$(d.ownerUserId)/deviceSubscriptionEvents/$(d.demoActivationId))
-        && event.data.createdAt == request.time && event.data.deviceId == d.deviceId && event.data.driverUserId == d.driverUserId
-        && getAfter(/databases/$(database)/documents/deviceCredentials/$(d.deviceId + '__' + d.driverUserId)).data.serial == d.revision
-        && getAfter(/databases/$(database)/documents/deviceCredentials/$(d.deviceId + '__' + d.driverUserId)).data.createdAt == request.time;
     }
     match /deviceDriverAccess/{accessId} {
       allow get: if signedIn() && (accessId.matches('^[0-9A-F]{12}__' + request.auth.uid + '$')
         || ownsDevice(accessId.split('__')[0]));
       allow list: if signedIn() && (resource.data.ownerUserId == request.auth.uid || resource.data.driverUserId == request.auth.uid);
-      allow create: if deviceAccessShape(request.resource.data)
-        && accessId == request.resource.data.deviceId + '__' + request.resource.data.driverUserId
-        && request.resource.data.revision == 1 && validDeviceInvitation(request.resource.data);
+      allow create: if false;
       allow update: if deviceAccessShape(request.resource.data)
         && request.resource.data.deviceId == resource.data.deviceId
         && request.resource.data.ownerUserId == resource.data.ownerUserId
         && request.resource.data.driverUserId == resource.data.driverUserId
-        && request.resource.data.revision == resource.data.revision + 1
-        && ((resource.data.status in ['DECLINED', 'CANCELLED', 'REMOVED', 'LEFT'] && validDeviceInvitation(request.resource.data))
-          || (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'revision', 'acceptedAt'])
-            && signedIn() && request.auth.uid == resource.data.driverUserId && activeDeviceDriver(request.auth.uid)
+        && ((resource.data.billingMode == 'SIMULATED' && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'revision', 'acceptedAt'])
+            && signedIn() && activeDeviceDriver(resource.data.driverUserId)
+            && (request.auth.uid == resource.data.driverUserId
+              || (ownsDevice(resource.data.deviceId) && activeDeviceDriver(request.auth.uid)))
+            && request.resource.data.revision == resource.data.revision + 1
             && resource.data.status == 'PENDING' && request.resource.data.status == 'ACTIVE'
             && request.resource.data.acceptedAt == request.time)
           || (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'revision', 'endedAt'])
+            && request.resource.data.revision == resource.data.revision + 1
             && request.resource.data.endedAt == request.time && signedIn()
             && ((request.auth.uid == resource.data.driverUserId
                 && ((resource.data.status == 'PENDING' && request.resource.data.status == 'DECLINED')
@@ -320,17 +328,7 @@ service cloud.firestore {
     }
     match /users/{ownerUid}/deviceSubscriptionEvents/{activationId} {
       allow get: if isSelf(ownerUid);
-      allow list, update, delete: if false;
-      allow create: if isSelf(ownerUid)
-        && request.resource.data.keys().hasAll(['deviceId', 'ownerUserId', 'driverUserId', 'mode', 'kind', 'createdAt'])
-        && request.resource.data.keys().hasOnly(['deviceId', 'ownerUserId', 'driverUserId', 'mode', 'kind', 'createdAt'])
-        && request.resource.data.deviceId is string && canonicalDevice(request.resource.data.deviceId)
-        && request.resource.data.ownerUserId == ownerUid && request.resource.data.driverUserId is string
-        && request.resource.data.mode == 'SIMULATED' && request.resource.data.kind == 'ACTIVATION'
-        && request.resource.data.createdAt == request.time && ownsDevice(request.resource.data.deviceId)
-        && getAfter(/databases/$(database)/documents/deviceDriverAccess/$(request.resource.data.deviceId + '__' + request.resource.data.driverUserId)).data.demoActivationId == activationId
-        && getAfter(/databases/$(database)/documents/deviceDriverAccess/$(request.resource.data.deviceId + '__' + request.resource.data.driverUserId)).data.requestedAt == request.time
-        && getAfter(/databases/$(database)/documents/deviceDriverAccess/$(request.resource.data.deviceId + '__' + request.resource.data.driverUserId)).data.status == 'PENDING';
+      allow list, create, update, delete: if false;
     }
     // Secrets/certificates are never stored in publicly readable claim records.
     match /deviceCredentials/{credentialId} {
@@ -342,25 +340,15 @@ service cloud.firestore {
           && d.accountId.matches('^[0-9A-F]{32}$') && d.secret.matches('^[0-9A-F]{64}$')
           && d.serial is int && d.serial >= 0 && d.serial <= 2147483647 && d.createdAt == request.time;
       }
-      function driverCertificate(d) {
-        let member = getAfter(/databases/$(database)/documents/deviceDriverAccess/$(credentialId));
-        return ownsDevice(d.deviceId) && d.ownerUserId == request.auth.uid && d.driverUserId != request.auth.uid
-          && d.kind == 'DRIVER' && d.certificate.matches('^[0-9A-F]{64}$') && d.serial > 0
-          && member.data.status == 'PENDING' && member.data.revision == d.serial && member.data.requestedAt == request.time;
-      }
       allow get: if signedIn() && (ownsDevice(credentialId.split('__')[0])
         || (resource.data.driverUserId == request.auth.uid && resource.data.kind == 'DRIVER'
           && get(/databases/$(database)/documents/deviceDriverAccess/$(credentialId)).data.status == 'ACTIVE'));
       allow create: if signedIn() && credentialShape(request.resource.data)
-        && (driverCertificate(request.resource.data)
-          || (request.resource.data.kind == 'OWNER' && request.resource.data.serial == 0 && request.resource.data.certificate == ''
+        && (request.resource.data.kind == 'OWNER' && request.resource.data.serial == 0 && request.resource.data.certificate == ''
             && request.resource.data.ownerUserId == request.auth.uid && request.resource.data.driverUserId == request.auth.uid
             && !exists(/databases/$(database)/documents/devices/$(request.resource.data.deviceId))
-            && getAfter(/databases/$(database)/documents/deviceOwnership/$(request.resource.data.deviceId)).data.ownerUserId == request.auth.uid));
-      allow update: if signedIn() && credentialShape(request.resource.data) && driverCertificate(request.resource.data)
-        && request.resource.data.deviceId == resource.data.deviceId && request.resource.data.ownerUserId == resource.data.ownerUserId
-        && request.resource.data.driverUserId == resource.data.driverUserId && request.resource.data.accountId == resource.data.accountId
-        && request.resource.data.serial > resource.data.serial;
+            && getAfter(/databases/$(database)/documents/deviceOwnership/$(request.resource.data.deviceId)).data.ownerUserId == request.auth.uid);
+      allow update: if false;
       allow list, delete: if false;
     }
     match /{document=**} { allow read, write: if false; }

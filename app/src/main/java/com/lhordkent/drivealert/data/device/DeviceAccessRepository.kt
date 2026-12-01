@@ -6,7 +6,6 @@ import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.Source
-import com.lhordkent.drivealert.data.connection.ConnectionCode
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.tasks.await
@@ -91,46 +90,6 @@ class DeviceAccessRepository(
         refresh(uid)
     }
 
-    /** One owner-scoped operation ID is persisted by the caller before confirmation. */
-    suspend fun invite(uid: String, deviceId: String, code: String, operationId: String) = online(uid) {
-        val normalized = ConnectionCode.normalize(code)
-        require(ConnectionCode.isValid(normalized)) { "Enter a complete DriveAlert connection code." }
-        val codeRef = firestore.collection("connectionCodes").document(normalized)
-        val eventRef = firestore.collection("users").document(uid).collection("deviceSubscriptionEvents").document(operationId)
-        val ownerRef = firestore.collection("deviceOwnership").document(deviceId)
-        val ownerSecret = credentials.load(uid, deviceId) ?: loadCredential(uid, deviceId)
-        firestore.runTransaction { tx ->
-            val owner = tx.get(ownerRef)
-            val target = tx.get(codeRef)
-            val event = tx.get(eventRef)
-            check(owner.getString("ownerUserId") == uid) { "Only the primary driver can add drivers." }
-            check(target.getBoolean("active") == true) { "This connection code is no longer active." }
-            val driverUid = target.getString("ownerUserId") ?: error("Account was not found.")
-            check(driverUid != uid) { "The primary driver is already included." }
-            val accessRef = firestore.collection("deviceDriverAccess").document("${deviceId}__$driverUid")
-            val existing = tx.get(accessRef)
-            val ownerProfile = tx.get(firestore.collection("users").document(uid))
-            val ownerCode = tx.get(firestore.collection("connectionCodes").document(requireNotNull(ownerProfile.getString("connectionCode"))))
-            if (event.exists()) {
-                check(event.getString("deviceId") == deviceId && event.getString("driverUserId") == driverUid) { "This confirmation belongs to a different invitation." }
-            } else {
-                check(existing.getString("status") !in listOf("PENDING", "ACTIVE")) { "This driver is already invited or authorized." }
-                val serial = (existing.getLong("revision") ?: 0) + 1
-                val certificate = com.lhordkent.drivealert.device.DeviceCredentialCrypto.delegate(ownerSecret, driverUid, serial, operationId)
-                tx.set(eventRef, mapOf("deviceId" to deviceId, "ownerUserId" to uid, "driverUserId" to driverUid,
-                    "mode" to "SIMULATED", "kind" to "ACTIVATION", "createdAt" to FieldValue.serverTimestamp()))
-                tx.set(accessRef, mapOf("deviceId" to deviceId, "ownerUserId" to uid, "driverUserId" to driverUid,
-                    "ownerDisplayName" to ownerCode.getString("displayName").orEmpty(),
-                    "driverDisplayName" to target.getString("displayName").orEmpty(), "deviceDisplayName" to owner.getString("displayName").orEmpty(),
-                    "status" to "PENDING", "revision" to ((existing.getLong("revision") ?: 0) + 1), "targetConnectionCode" to normalized,
-                    "requestedAt" to FieldValue.serverTimestamp(), "acceptedAt" to null, "endedAt" to null,
-                    "billingMode" to "SIMULATED", "demoActivationId" to operationId))
-                tx.set(firestore.collection("deviceCredentials").document("${deviceId}__$driverUid"), credentialValues(certificate, uid, driverUid))
-            }
-        }.await()
-        refresh(uid)
-    }
-
     suspend fun transition(uid: String, id: String, next: String) = online(uid) {
         require(next in listOf("ACTIVE", "DECLINED", "CANCELLED", "REMOVED", "LEFT"))
         val ref = firestore.collection("deviceDriverAccess").document(id)
@@ -140,7 +99,7 @@ class DeviceAccessRepository(
             check(current.getString("ownerUserId") == uid || current.getString("driverUserId") == uid)
             if (status != next) {
                 val owner = current.getString("ownerUserId") == uid
-                val valid = if (owner) (status == "PENDING" && next == "CANCELLED") || (status == "ACTIVE" && next == "REMOVED")
+                val valid = if (owner) (status == "PENDING" && next in listOf("ACTIVE", "CANCELLED")) || (status == "ACTIVE" && next == "REMOVED")
                     else (status == "PENDING" && next in listOf("ACTIVE", "DECLINED")) || (status == "ACTIVE" && next == "LEFT")
                 check(valid) { "This invitation changed. Refresh and try again." }
                 tx.update(ref, mapOf("status" to next, "revision" to (requireNotNull(current.getLong("revision")) + 1),

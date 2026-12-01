@@ -7,10 +7,10 @@ import com.lhordkent.drivealert.postauth.WarningStage
 internal class Stage3PlaybackGuard {
     private val protectedUntilMs = mutableMapOf<String, Long>()
 
-    fun accepted(cameraId: String, stage: WarningStage, nowMs: Long) {
-        if (stage != WarningStage.STAGE_3) return
+    fun accepted(cameraId: String, playbackStage: WarningStage, nowMs: Long) {
+        if (playbackStage != WarningStage.STAGE_3) return
         protectedUntilMs.entries.removeAll { it.value <= nowMs }
-        protectedUntilMs[cameraId] = nowMs + 10_300L
+        protectedUntilMs[cameraId] = nowMs + STAGE_3_SPEECH_GUARD_MS
     }
 
     fun remainingMs(cameraId: String?, nowMs: Long): Long =

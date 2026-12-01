@@ -19,10 +19,15 @@ class AuthValidationTest {
     }
 
     @Test
-    fun signUpPasswordRequiresEightCharacters() {
+    fun signUpPasswordRequiresLengthBothCasesAndFirebaseSpecialCharacter() {
         assertEquals("Password is required", AuthValidation.signUpPasswordError(""))
-        assertEquals("Use at least 8 characters", AuthValidation.signUpPasswordError("1234567"))
-        assertNull(AuthValidation.signUpPasswordError("12345678"))
+        for (password in listOf("Short!", "alllower!", "ALLUPPER!", "NoSpecial123", "Space Only", "EmojiOnly🔒")) {
+            assertEquals(password, AuthValidation.SIGN_UP_PASSWORD_REQUIREMENTS, AuthValidation.signUpPasswordError(password))
+        }
+        assertNull(AuthValidation.signUpPasswordError("SafePass!"))
+        assertNull(AuthValidation.signUpPasswordError("Safe-drive"))
+        assertNull(AuthValidation.signUpPasswordError("SafePass`"))
+        assertNull(AuthValidation.signInPasswordError("safe-drive"))
     }
 
     @Test
@@ -33,9 +38,20 @@ class AuthValidationTest {
     }
 
     @Test
-    fun optionalFieldsMayBeBlankAndValidateWhenPresent() {
-        assertNull(AuthValidation.phoneError(""))
-        assertNull(AuthValidation.phoneError("+63 917 123 4567"))
-        assertEquals("Enter a valid phone number", AuthValidation.phoneError("call-me"))
+    fun phoneNumberIsRequired() {
+        assertEquals("Phone number is required", AuthValidation.phoneError(""))
+        assertEquals("Phone number is required", AuthValidation.phoneError("   "))
+    }
+
+    @Test
+    fun phoneNumberRequiresExactlyElevenAsciiDigits() {
+        assertNull(AuthValidation.phoneError("09171234567"))
+        assertNull(AuthValidation.phoneError(" 09171234567 "))
+        assertNull(AuthValidation.phoneError("08171234567"))
+        assertNull(AuthValidation.phoneError("12345678901"))
+        for (number in listOf("0917123456", "091712345678", "+639171234567",
+            "0917 1234567", "0917-1234567", "call-me", "09abcdefghi", "09١٢٣٤٥٦٧٨٩")) {
+            assertEquals(number, "Enter exactly 11 digits", AuthValidation.phoneError(number))
+        }
     }
 }

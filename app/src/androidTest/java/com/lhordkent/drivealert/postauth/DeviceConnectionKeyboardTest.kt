@@ -6,6 +6,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performImeAction
@@ -14,6 +15,8 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.test.platform.app.InstrumentationRegistry
 import com.lhordkent.drivealert.DriveAlertApplication
+import com.lhordkent.drivealert.detection.DriverVisionUiState
+import com.lhordkent.drivealert.detection.frame.StreamConnectionState
 import com.lhordkent.drivealert.provisioning.ProvisioningStage
 import com.lhordkent.drivealert.provisioning.ProvisioningState
 import com.lhordkent.drivealert.provisioning.WifiProvisioningViewModel
@@ -60,7 +63,9 @@ class DeviceConnectionKeyboardTest {
                 )
             }
         }
-        compose.onNodeWithText("Cancel").performClick()
+        if (compose.onAllNodesWithText("Cancel").fetchSemanticsNodes().isNotEmpty()) {
+            compose.onNodeWithText("Cancel").performClick()
+        }
         compose.waitUntil(5_000) { compose.activity.window.decorView.hasWindowFocus() }
         val ssid = compose.onNodeWithText("Wi-Fi or hotspot SSID")
         val password = compose.onNodeWithText("Wi-Fi password")
@@ -99,6 +104,45 @@ class DeviceConnectionKeyboardTest {
         compose.waitUntil(5_000) { !keyboardVisible() }
         compose.onNodeWithText("Scan for DriveAlert").performScrollTo().assertIsDisplayed()
         compose.runOnIdle { assertEquals(1, bleReturns) }
+    }
+
+    @Test
+    fun cameraRecoveryOnlyOpensBluetoothSetupAfterConfirmation() {
+        val application = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as DriveAlertApplication
+        lateinit var provisioning: WifiProvisioningViewModel
+        var openedSetup = 0
+        var restartRequests = 0
+        compose.runOnUiThread {
+            provisioning = WifiProvisioningViewModel(application)
+            val field = WifiProvisioningViewModel::class.java.getDeclaredField("mutableState").apply { isAccessible = true }
+            @Suppress("UNCHECKED_CAST")
+            val state = field.get(provisioning) as MutableStateFlow<ProvisioningState>
+            state.value = ProvisioningState(stage = ProvisioningStage.PROVISIONED, assignedIp = "192.0.2.1")
+        }
+        compose.setContent {
+            DriveAlertTheme {
+                DeviceConnectionScreen(
+                    onBack = {},
+                    provisioningViewModel = provisioning,
+                    vision = DriverVisionUiState(streamState = StreamConnectionState.CONNECTING),
+                    onReturnToBleSetup = { restartRequests++ },
+                    onOpenBleSetup = { openedSetup++ },
+                )
+            }
+        }
+        compose.onNodeWithText("Go back to Bluetooth (BLE) setup").assertDoesNotExist()
+        compose.onNodeWithText("Open Bluetooth setup after restart").assertDoesNotExist()
+        val recovery = compose.onNodeWithText("Go back to Bluetooth setup").performScrollTo()
+        recovery.performClick()
+        compose.onNodeWithText("Has the board been restarted?").assertIsDisplayed()
+        compose.onNodeWithText("Cancel").performClick()
+        compose.runOnIdle { assertEquals(0, openedSetup) }
+        recovery.performClick()
+        compose.onNodeWithText("Open Bluetooth setup").performClick()
+        compose.runOnIdle {
+            assertEquals(1, openedSetup)
+            assertEquals(0, restartRequests)
+        }
     }
 
     private fun keyboardVisible(): Boolean =

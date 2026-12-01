@@ -5,7 +5,12 @@ import com.lhordkent.drivealert.detection.model.RegionalVisibility
 
 enum class LightingQuality { UNKNOWN, USABLE, INSUFFICIENT }
 
-data class FaceLightingSample(val timestampMs: Long, val luminance: Double, val contrast: Double)
+data class FaceLightingSample(
+    val timestampMs: Long,
+    val luminance: Double,
+    val contrast: Double,
+    val regions: RegionalLightingSamples? = null,
+)
 
 data class FaceLightingAssessment(
     val timestampMs: Long? = null,
@@ -52,6 +57,7 @@ class FaceLightingTracker(
     private val recoveryMs: Long = 2_000L,
     private val resumeWindowMs: Long = 2_000L,
     private val poorConfirmationMs: Long = 2_000L,
+    private val regionalLighting: Boolean = false,
 ) {
     private var latest = FaceLightingAssessment()
     private var usableSinceMs: Long? = null
@@ -66,7 +72,12 @@ class FaceLightingTracker(
         require(recoveryMs >= 0 && resumeWindowMs >= 0 && poorConfirmationMs >= 0)
     }
 
-    fun update(nowMs: Long, sample: FaceLightingSample?): FaceLightingAssessment {
+    fun update(
+        nowMs: Long,
+        sample: FaceLightingSample?,
+        allRegionsDark: Boolean = false,
+        monitoring: Boolean = false,
+    ): FaceLightingAssessment {
         if (sample == null || nowMs - sample.timestampMs !in 0L..FaceLightingAssessment.FRESHNESS_MS) {
             // Pause immediately, but do not mistake a brief sample gap for darkness.
             // Only a NEW, explicitly usable sample can restore a recent usable decision.
@@ -83,8 +94,11 @@ class FaceLightingTracker(
             return if (interrupted) FaceLightingAssessment() else latest
         }
 
-        val poor = sample.luminance < severeDarkThreshold ||
-            sample.luminance < darkThreshold && sample.contrast < poorContrastThreshold
+        val poor = when {
+            regionalLighting -> sample.luminance < REGIONAL_SEVERE_DARKNESS || allRegionsDark
+            else -> sample.luminance < severeDarkThreshold ||
+                sample.luminance < darkThreshold && sample.contrast < poorContrastThreshold
+        }
         val usable = !poor
         val gap = previousTimestamp?.let { sample.timestampMs - it }
         if (interrupted || gap != null && gap > FaceLightingAssessment.FRESHNESS_MS) {
@@ -100,13 +114,16 @@ class FaceLightingTracker(
                     poorSinceMs = it
                     usableBeforePoor = quality == LightingQuality.USABLE
                 }
-                // A dark crop pauses assessment immediately. A sustained run is
-                // needed before attributing the problem to facial lighting.
-                quality = if (sample.timestampMs - since >= poorConfirmationMs) {
+                val confirmationMs = if (regionalLighting) REGIONAL_POOR_LIGHT_MS else poorConfirmationMs
+                quality = if (sample.timestampMs - since >= confirmationMs) {
                     confirmedDarkness = true
                     usableBeforePoor = false
                     LightingQuality.INSUFFICIENT
-                } else LightingQuality.UNKNOWN
+                } else if (regionalLighting && monitoring && usableBeforePoor) {
+                    LightingQuality.USABLE
+                } else {
+                    LightingQuality.UNKNOWN
+                }
                 usableSinceMs = null
             }
             usable -> {

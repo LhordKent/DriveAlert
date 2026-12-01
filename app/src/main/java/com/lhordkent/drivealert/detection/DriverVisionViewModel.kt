@@ -30,6 +30,7 @@ import com.lhordkent.drivealert.detection.frame.FrameLuminanceSampler
 import com.lhordkent.drivealert.detection.frame.MonotonicFrameGate
 import com.lhordkent.drivealert.detection.frame.SharedBitmapFrame
 import com.lhordkent.drivealert.detection.frame.StreamConnectionState
+import com.lhordkent.drivealert.detection.measurement.FacialMeasurementCalculator
 import com.lhordkent.drivealert.detection.model.CalibrationProgress
 import com.lhordkent.drivealert.detection.model.CalibrationResult
 import com.lhordkent.drivealert.detection.model.CalibrationStatus
@@ -52,7 +53,13 @@ import com.lhordkent.drivealert.monitoring.DriverAccessoryMode
 import com.lhordkent.drivealert.monitoring.SceneBrightnessTracker
 import com.lhordkent.drivealert.monitoring.FaceLightingAssessment
 import com.lhordkent.drivealert.monitoring.FaceLightingTracker
+import com.lhordkent.drivealert.monitoring.LightingChannelAvailability
+import com.lhordkent.drivealert.monitoring.RegionalLightingTracker
 import com.lhordkent.drivealert.monitoring.lightingVisibilityIssue
+import com.lhordkent.drivealert.monitoring.includesLowerFace
+import com.lhordkent.drivealert.monitoring.forWarnings
+import com.lhordkent.drivealert.monitoring.lowerFaceWarningEvidence
+import com.lhordkent.drivealert.monitoring.LowerFaceWarningEvidence
 import com.lhordkent.drivealert.monitoring.monitoringVisibilityIssue
 import com.lhordkent.drivealert.monitoring.declaredIssue
 import com.lhordkent.drivealert.monitoring.VisibilityIssue
@@ -112,7 +119,7 @@ data class DriverVisionUiState(
     val accessoryMode: DriverAccessoryMode = DriverAccessoryMode.NONE,
     val visibilityIssue: VisibilityIssue? = null,
     val visibilityAcknowledgementRequired: VisibilityIssue? = null,
-    val debugWarningDelivery: WarningDeliveryStatus? = null,
+    val warningPreviewDelivery: WarningDeliveryStatus? = null,
     val lowLight: Boolean? = null,
     val ambientLuminance: Double? = null,
     val smoothedLuminance: Double? = null,
@@ -192,7 +199,8 @@ class DriverVisionRuntime @JvmOverloads constructor(
         outputRequestsInFlight++
         return try { block() } finally { outputRequestsInFlight-- }
     }
-    private val lightingTracker = FaceLightingTracker()
+    private val lightingTracker = FaceLightingTracker(regionalLighting = BuildConfig.REGIONAL_LIGHTING)
+    private val regionalLightingTracker = if (BuildConfig.REGIONAL_LIGHTING) RegionalLightingTracker() else null
     private val calibrationLightingGrace = CalibrationLightingGrace()
     private var lastLightingDiagnosticTimestampMs: Long? = null
     private val regionStore = DriverRegionStore()
@@ -223,6 +231,7 @@ class DriverVisionRuntime @JvmOverloads constructor(
                     targetGeneration = tracking.generation
                     calibrationLightingGrace.reset()
                     lightingTracker.reset()
+                    regionalLightingTracker?.reset()
                     engine.driverTrackReacquired()
                     monitoringController.accept(emptyList(), emptySet())
                     if (mutableState.value.calibrationInProgress) {
@@ -232,20 +241,40 @@ class DriverVisionRuntime @JvmOverloads constructor(
                 }
                 mutableState.update { it.copy(driverTracking = tracking) }
                 // Serialize quality, engine and session decisions on the runtime's main scope.
-                val lighting = lightingTracker.update(elapsedClock(), lightingSample?.takeIf { it.timestampMs >= observationCutoffMs })
+                val currentLightingSample = lightingSample?.takeIf { it.timestampMs >= observationCutoffMs }
+                val now = elapsedClock()
+                val monitoring = monitoringController.state.isActive
+                val faceTimestamp = observation?.timestampMs?.takeIf {
+                    tracking.locked && mutableState.value.alignmentConfirmed
+                }
+                val regionalVisibility = effectiveRegionalVisibility(faceAttributes)
+                val regionalLighting = regionalLightingTracker?.update(
+                    nowMs = now,
+                    sample = currentLightingSample.takeIf { faceTimestamp != null },
+                    eyesValid = {
+                        !regionalVisibility.eyeRegionObstructed && observation != null &&
+                            FacialMeasurementCalculator.eyeAspectRatio(
+                                observation.landmarks, observation.frameWidth, observation.frameHeight,
+                            ) != null
+                    },
+                    mouthValid = {
+                        !regionalVisibility.lowerFaceObstructed && observation != null &&
+                            FacialMeasurementCalculator.mouthAspectRatio(
+                                observation.landmarks, observation.frameWidth, observation.frameHeight,
+                            ) != null
+                    },
+                    monitoring = monitoring,
+                )
+                val lighting = lightingTracker.update(now, currentLightingSample, regionalLighting?.allRegionsDark == true, monitoring)
                 if (BuildConfig.DEBUG && lightingSample != null && lightingSample.timestampMs != lastLightingDiagnosticTimestampMs) {
                     lastLightingDiagnosticTimestampMs = lightingSample.timestampMs
                     Log.d("DriveAlertLighting", "faceL=%.1f faceC=%.1f quality=%s recovering=%s locked=%s age=%dms".format(
                         lightingSample.luminance, lightingSample.contrast, lighting.quality, lighting.recovering,
-                        tracking.locked, elapsedClock() - lightingSample.timestampMs,
-                    ))
+                        tracking.locked, now - lightingSample.timestampMs,
+                    ) + (lightingSample.regions?.let { " regions=$it availability=${regionalLighting?.availability}" } ?: ""))
                 }
                 if (BuildConfig.DEBUG && lighting.quality != mutableState.value.lighting.quality) {
                     Log.d("DriverFaceLock", "lighting=${lighting.quality} target=${tracking.generation}")
-                }
-                val now = elapsedClock()
-                val faceTimestamp = observation?.timestampMs?.takeIf {
-                    tracking.locked && mutableState.value.alignmentConfirmed
                 }
                 val calibrationLightingAllowed = calibrationLightingGrace.allowsAssessment(now, faceTimestamp, lighting)
                 val graceActive = mutableState.value.calibrationInProgress &&
@@ -253,10 +282,11 @@ class DriverVisionRuntime @JvmOverloads constructor(
                 val result = engine.process(
                     timestamp,
                     observation,
-                    effectiveRegionalVisibility(faceAttributes),
+                    regionalVisibility,
                     assessmentAllowed = tracking.locked && mutableState.value.alignmentConfirmed &&
                         (lighting.allowsAssessment(now) || graceActive),
                     faceAttributes = faceAttributes,
+                    lightingAvailability = regionalLighting?.availability ?: LightingChannelAvailability(),
                 )
                 if (monitoringController.state.isActive && tracking.locked &&
                     mutableState.value.alignmentConfirmed && lighting.allowsAssessment(elapsedClock()) &&
@@ -320,7 +350,10 @@ class DriverVisionRuntime @JvmOverloads constructor(
     private var brightnessGeneration = 0
     private var persistedCalibrationId: String? = null
     private val monitoringController = MonitoringSessionController(elapsedClock)
-    private val visibilityAlertController = VisibilityAlertController()
+    private val visibilityAlertController = if (BuildConfig.REGIONAL_LIGHTING) {
+        // Regional monitoring already confirms five seconds of fresh darkness.
+        VisibilityAlertController(lightingDelayMs = 0L)
+    } else VisibilityAlertController()
     private var monitoringStarting = false
     private var sessionStartedAtElapsedMs: Long? = null
     private var sessionStartedAtEpochMillis: Long? = null
@@ -751,15 +784,17 @@ class DriverVisionRuntime @JvmOverloads constructor(
         } else onFinished()
     }
 
-    fun testWarningOutput(stage: WarningStage, sound: WarningSound, volume: PreferredVolume) {
+    fun previewWarningSound(sound: WarningSound, volume: PreferredVolume) {
         scope.launch {
             val device = activeDevice ?: return@launch
             if (!mayUse(device, continueSession = true)) { accessDenied(); return@launch }
-            val delivery = withSpeakerRequest { warningOutputGateway.activateSafely(stage.warningOutputCommand(sound, volume)) }
+            val delivery = withSpeakerRequest {
+                warningOutputGateway.activateSafely(WarningStage.STAGE_1.warningOutputCommand(sound, volume))
+            }
             mutableState.update {
                 it.copy(
-                    debugWarningDelivery = delivery,
-                    errorMessage = if (delivery == WarningDeliveryStatus.DELIVERED) null else "Speaker test failed.",
+                    warningPreviewDelivery = delivery,
+                    errorMessage = if (delivery == WarningDeliveryStatus.DELIVERED) null else "Speaker preview failed.",
                 )
             }
         }
@@ -900,15 +935,20 @@ class DriverVisionRuntime @JvmOverloads constructor(
             com.lhordkent.drivealert.detection.calibration.completedCalibrationStep(mutableState.value.calibrationProgress, result.calibration)
         val calibrationCompleted = mutableState.value.calibrationInProgress && result.calibration.status == CalibrationStatus.COMPLETE
         val regionalVisibility = effectiveRegionalVisibility(faceAttributes)
+        val lowerFaceEvidence = faceAttributes.lowerFaceWarningEvidence(receivedAtMs, monitoringAccessoryMode.declaresLowerFaceObstruction)
         val observedVisibilityIssue = if (monitoringController.state.isActive) monitoringVisibilityIssue(
             faceDetected = result.faceDetected, lighting = lighting,
             tracking = mutableState.value.driverTracking,
             alignmentConfirmed = mutableState.value.alignmentConfirmed,
-            regionalVisibility = regionalVisibility,
+            regionalVisibility = regionalVisibility.forWarnings(lowerFaceEvidence),
         ) else null
         val visibilityEffects = if (monitoringController.state.isActive) {
-            visibilityAlertController.update(result.timestampMs, observedVisibilityIssue, lighting)
+            visibilityAlertController.update(
+                result.timestampMs, observedVisibilityIssue, lighting,
+                lowerFaceWarningSupported = lowerFaceEvidence == LowerFaceWarningEvidence.SUPPORTED,
+            )
         } else emptyList()
+        val lowerFaceEpisode = visibilityAlertController.lowerFaceWarningEpisode(observedVisibilityIssue)
         // The controller keeps the reported episode through recovery. Its old
         // lighting attribution is not evidence that the current view is dark.
         val visibilityIssue = observedVisibilityIssue ?: visibilityAlertController.reportedIssue
@@ -954,7 +994,7 @@ class DriverVisionRuntime @JvmOverloads constructor(
             publishMonitoringState()
             // Speaker delivery can suspend; account for this frame's evidence first.
             if (sessionId == monitoringController.state.sessionId && result.timestampMs >= observationCutoffMs) {
-                handleVisibilityEffects(visibilityEffects, lighting.poorSinceMs)
+                handleVisibilityEffects(visibilityEffects, lighting.poorSinceMs, lowerFaceEpisode)
             }
         }
     }
@@ -1007,6 +1047,7 @@ class DriverVisionRuntime @JvmOverloads constructor(
     private suspend fun handleVisibilityEffects(
         effects: List<VisibilityAlertEffect>,
         lightingEpisodeStartedAtMs: Long?,
+        lowerFaceEpisodeStartedAtMs: Long?,
     ) {
         val sessionId = monitoringController.state.sessionId ?: return
         val generation = streamGeneration
@@ -1014,9 +1055,21 @@ class DriverVisionRuntime @JvmOverloads constructor(
             when (effect) {
                 is VisibilityAlertEffect.Notify -> {
                     if (mutableState.value.visibilityIssue != effect.issue) return@forEach
-                    fun lightingStillCurrent(): Boolean = effect.issue != VisibilityIssue.INSUFFICIENT_LIGHTING ||
-                        mutableState.value.lightingSpeechAllowed(elapsedClock(), lightingEpisodeStartedAtMs)
-                    if (!lightingStillCurrent()) return@forEach
+                    fun evidenceStillCurrent(): Boolean {
+                        val now = elapsedClock()
+                        val current = mutableState.value
+                        return when {
+                            effect.issue == VisibilityIssue.INSUFFICIENT_LIGHTING ->
+                                current.lightingSpeechAllowed(now, lightingEpisodeStartedAtMs)
+                            effect.issue.includesLowerFace ->
+                                lowerFaceEpisodeStartedAtMs != null &&
+                                    visibilityAlertController.lowerFaceWarningEpisode(effect.issue) == lowerFaceEpisodeStartedAtMs &&
+                                    current.faceAttributes.lowerFaceWarningEvidence(now, current.accessoryMode.declaresLowerFaceObstruction) ==
+                                    LowerFaceWarningEvidence.SUPPORTED
+                            else -> true
+                        }
+                    }
+                    if (!evidenceStillCurrent()) return@forEach
                     if (effect.issue != VisibilityIssue.FACE_UNAVAILABLE && effect.issue != VisibilityIssue.INSUFFICIENT_LIGHTING) {
                         mutableState.update { it.copy(visibilityAcknowledgementRequired = effect.issue) }
                     }
@@ -1027,10 +1080,10 @@ class DriverVisionRuntime @JvmOverloads constructor(
                     while (waitMs > 0L) {
                         delay(waitMs)
                         if (sessionId != monitoringController.state.sessionId || generation != streamGeneration ||
-                            mutableState.value.visibilityIssue != effect.issue || !lightingStillCurrent()) return@forEach
+                            mutableState.value.visibilityIssue != effect.issue || !evidenceStillCurrent()) return@forEach
                         waitMs = stage3PlaybackGuard.remainingMs(activeDevice?.deviceId, elapsedClock())
                     }
-                    if (!lightingStillCurrent()) return@forEach
+                    if (!evidenceStillCurrent()) return@forEach
                     val startedAt = elapsedClock()
                     val delivery = withSpeakerRequest {
                         visibilityOutputGateway.activateSafely(VisibilityOutputCommand(effect.issue, monitoringVolume))
@@ -1040,7 +1093,7 @@ class DriverVisionRuntime @JvmOverloads constructor(
                     }
                     if (BuildConfig.DEBUG) Log.d("DriveAlertSpeaker", "visibility issue=${effect.issue} result=$delivery took=${elapsedClock() - startedAt}ms")
                     if (sessionId != monitoringController.state.sessionId || generation != streamGeneration ||
-                        mutableState.value.visibilityIssue != effect.issue || !lightingStillCurrent()
+                        mutableState.value.visibilityIssue != effect.issue || !evidenceStillCurrent()
                     ) return@forEach
                     visibilityNotificationCoordinator.notify(
                         issue = effect.issue,
@@ -1118,7 +1171,7 @@ class DriverVisionRuntime @JvmOverloads constructor(
                         effect.signs.none { it in detection.currentlyConfirmedSigns() }
                     ) return@launch
                     activateLoggedWarning(driverId, sessionId,
-                        effect.stage.warningOutputCommand(monitoringSound, monitoringVolume).copy(repeat = true),
+                        effect.warningOutputCommand(monitoringSound, monitoringVolume),
                     )
                 }
             }
@@ -1185,11 +1238,8 @@ class DriverVisionRuntime @JvmOverloads constructor(
             val startedAt = elapsedClock()
             val result = withSpeakerRequest { warningOutputGateway.activateSafely(command) }
             if (result == WarningDeliveryStatus.DELIVERED) {
-                cameraId?.let { stage3PlaybackGuard.accepted(it, command.stage, elapsedClock()) }
-                // Firmware reserves normal tracks for 2 s and mixed Stage 3 for
-                // 10 s after dequeuing. Include transport/loop scheduling margin.
-                monitoringController.speakerAccepted(sessionId,
-                    if (command.stage == WarningStage.STAGE_3) 10_300L else 2_300L)
+                cameraId?.let { stage3PlaybackGuard.accepted(it, command.cameraPlaybackStage, elapsedClock()) }
+                monitoringController.speakerAccepted(sessionId, command.speakerRepeatDelayMs)
             }
             if (BuildConfig.DEBUG) Log.d("DriveAlertSpeaker", "warning stage=${command.stage} repeat=${command.repeat} result=$result took=${elapsedClock() - startedAt}ms")
             requestId?.let { monitoringLogWriter?.result(driverId, sessionId, it, wallClock(), result) }
@@ -1229,6 +1279,7 @@ class DriverVisionRuntime @JvmOverloads constructor(
         targetConfigurationRevision = processor.configure(if (regionKey != null) mutableState.value.driverRegion else null)
         targetGeneration = -1L
         lightingTracker.reset()
+        regionalLightingTracker?.reset()
         calibrationLightingGrace.reset()
         engine.invalidateDriverTarget()
         mutableState.update { it.copy(lighting = FaceLightingAssessment(), calibrationLightingGraceActive = false, driverTracking = DriverTrackingState(if (regionKey == null) DriverTrackingStatus.UNCONFIGURED else DriverTrackingStatus.ACQUIRING), detection = null, faceAttributes = null) }
@@ -1259,6 +1310,7 @@ class DriverVisionRuntime @JvmOverloads constructor(
         repeatWarningJob?.cancel()
         engine.invalidateTracking()
         lightingTracker.update(elapsedClock(), null)
+        regionalLightingTracker?.reset()
         calibrationLightingGrace.reset()
         monitoringController.accept(emptyList(), emptySet())
         visibilityAlertController.interrupt()
@@ -1438,8 +1490,8 @@ class DriverVisionViewModel(application: Application) : AndroidViewModel(applica
     fun stopMonitoring(interrupted: Boolean = false) =
         DriveAlertMonitoringService.stop(getApplication(), interrupted)
 
-    fun testWarningOutput(stage: WarningStage, sound: WarningSound, volume: PreferredVolume) =
-        runtime.testWarningOutput(stage, sound, volume)
+    fun previewWarningSound(sound: WarningSound, volume: PreferredVolume) =
+        runtime.previewWarningSound(sound, volume)
 
     fun continueWithDegradedMonitoring() = runtime.continueWithDegradedMonitoring()
     fun dismissVisibilityAcknowledgement() = runtime.dismissVisibilityAcknowledgement()

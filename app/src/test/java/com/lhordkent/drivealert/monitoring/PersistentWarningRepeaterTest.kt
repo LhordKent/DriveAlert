@@ -2,7 +2,9 @@ package com.lhordkent.drivealert.monitoring
 
 import com.lhordkent.drivealert.detection.model.ConfirmedSignEvent
 import com.lhordkent.drivealert.detection.model.SignType
+import com.lhordkent.drivealert.postauth.PreferredVolume
 import com.lhordkent.drivealert.postauth.VisibleSign
+import com.lhordkent.drivealert.postauth.WarningSound
 import com.lhordkent.drivealert.postauth.WarningStage
 import org.junit.Assert.*
 import org.junit.Test
@@ -168,6 +170,83 @@ class PersistentWarningRepeaterTest {
         controller.speakerAccepted("old", 10_300L)
         now = 12_400L
         assertEquals(1, eyes().filterIsInstance<MonitoringEffect.RepeatWarning>().size)
+    }
+
+    @Test
+    fun `stage three finishes its first advisory then repeats the eye alarm on the shorter interval`() {
+        val first = reachStage3WithClosedEyes()
+        val sound = WarningSound.ALARM_CLOCK
+        val volume = PreferredVolume.HIGH
+        val guard = Stage3PlaybackGuard()
+        val advisory = first.filterIsInstance<MonitoringEffect.ActivateWarning>().single()
+            .stage.warningOutputCommand(sound, volume)
+        assertEquals(WarningStage.STAGE_3, advisory.cameraPlaybackStage)
+        assertEquals(REST_ADVISORY, advisory.spokenAdvisory)
+        now = 8_100L
+        guard.accepted("camera", advisory.cameraPlaybackStage, now)
+        controller.speakerAccepted("session", advisory.speakerRepeatDelayMs)
+
+        now = 18_399L
+        assertEquals(1L, guard.remainingMs("camera", now))
+        assertTrue(eyes().isEmpty())
+        now = 18_400L
+        val repeat = eyes().single() as MonitoringEffect.RepeatWarning
+        assertEquals(0L, guard.remainingMs("camera", now))
+        val alarm = repeat.warningOutputCommand(sound, volume)
+        assertEquals(WarningStage.STAGE_3, alarm.stage)
+        assertEquals(WarningStage.STAGE_1, alarm.cameraPlaybackStage)
+        assertNull(alarm.spokenAdvisory)
+        assertEquals(sound, alarm.sound)
+        assertEquals(volume, alarm.volume)
+        assertTrue(alarm.repeat)
+        now = 18_500L
+        guard.accepted("camera", alarm.cameraPlaybackStage, now)
+        controller.speakerAccepted("session", alarm.speakerRepeatDelayMs)
+        assertEquals(0L, guard.remainingMs("camera", now))
+
+        now = 20_799L
+        assertTrue(eyes().isEmpty())
+        now = 20_800L
+        assertEquals(listOf(repeat), eyes())
+        assertEquals(3, controller.state.confirmedEventCount)
+        assertEquals(WarningStage.STAGE_3, controller.state.currentStage)
+        now = 23_200L
+        assertTrue(controller.accept(emptyList(), emptySet()).isEmpty())
+    }
+
+    @Test
+    fun `stage three suppresses a yawn repeat until the eyes reopen`() {
+        reachStage3WithClosedEyes()
+        val yawning = setOf(VisibleSign.YAWNING)
+        val both = eyeSigns + yawning
+        now = 8_500L
+        controller.accept(listOf(event(SignType.YAWNING)), both)
+        now = 10_000L
+        assertEquals(listOf(MonitoringEffect.RepeatWarning(WarningStage.STAGE_3, eyeSigns)),
+            controller.accept(emptyList(), both))
+        now = 11_500L
+        assertTrue(controller.accept(emptyList(), both).isEmpty())
+        now = 12_000L
+        assertEquals(listOf(MonitoringEffect.RepeatWarning(WarningStage.STAGE_3, eyeSigns)),
+            controller.accept(emptyList(), both))
+        now = 15_500L
+        val repeat = controller.accept(emptyList(), yawning).single() as MonitoringEffect.RepeatWarning
+        assertEquals(yawning, repeat.signs)
+        val advisory = repeat.warningOutputCommand(WarningSound.DIGITAL_BEEP, PreferredVolume.MEDIUM)
+        assertEquals(WarningStage.STAGE_3, advisory.cameraPlaybackStage)
+        assertEquals(REST_ADVISORY, advisory.spokenAdvisory)
+    }
+
+    private fun reachStage3WithClosedEyes(): List<MonitoringEffect> {
+        controller.start("session")
+        now = 3_000L
+        controller.accept(listOf(event(SignType.YAWNING)))
+        controller.accept(emptyList(), emptySet())
+        now = 5_000L
+        controller.accept(listOf(event(SignType.HEAD_NODDING)))
+        controller.accept(emptyList(), emptySet())
+        now = 8_000L
+        return controller.accept(listOf(event(SignType.PROLONGED_EYE_CLOSURE)))
     }
 
     private fun event(type: SignType) = ConfirmedSignEvent(type, now, 2_000L, 0.1, 0.2, "calibration", 3)

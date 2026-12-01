@@ -9,17 +9,27 @@ import { authRepository } from '../../repositories/authRepository'
 import { VerifyEmailPage } from '../../features/auth/VerifyEmailPage'
 
 export function PublicOnlyRoute() {
-  const { user, loading, verified } = useAuth()
+  const { user, loading, verified, isAdmin } = useAuth()
   if (loading) return <FullPageLoading />
   if (user && !verified) return <VerifyEmailPage />
-  return user ? <Navigate to="/dashboard" replace /> : <Outlet />
+  return user ? <Navigate to={isAdmin ? '/admin' : '/dashboard'} replace /> : <Outlet />
+}
+
+export function AdminRoute() {
+  const { user, loading, verified, isAdmin } = useAuth()
+  if (loading) return <FullPageLoading />
+  if (!user) return <Navigate to="/auth/sign-in" replace />
+  if (!verified) return <VerifyEmailPage />
+  if (!isAdmin) return <AccessPage icon={ShieldX} title="Admin access required" message="Sign in with an authorized DriveAlert admin account." actions={<Button variant="secondary" onClick={() => authRepository.logout()}>Sign out</Button>} />
+  return <Outlet />
 }
 
 export function ProtectedRoute() {
-  const { user, loading, verified } = useAuth()
+  const { user, loading, verified, isAdmin } = useAuth()
   const { profile, profileStatus, profileError, refreshProfile } = usePortal()
   const location = useLocation()
   if (user && !loading && !verified) return <VerifyEmailPage />
+  if (user && !loading && isAdmin) return <Navigate to="/admin" replace />
   if (loading || (user && ['idle', 'loading'].includes(profileStatus))) return <FullPageLoading />
   if (!user) return <Navigate to="/auth/sign-in" replace state={{ from: location.pathname }} />
   if (profileStatus === 'error' && profileError) return <AccessPage icon={AlertTriangle} title="Profile unavailable" message={profileError.message} actions={<Button variant="secondary" onClick={refreshProfile}><RefreshCw className="size-4" />Try again</Button>} />

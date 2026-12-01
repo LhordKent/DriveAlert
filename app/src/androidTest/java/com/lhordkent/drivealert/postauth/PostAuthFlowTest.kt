@@ -1,7 +1,9 @@
 package com.lhordkent.drivealert.postauth
 
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onAllNodesWithText
@@ -28,6 +30,7 @@ import com.lhordkent.drivealert.detection.frame.StreamConnectionState
 import com.lhordkent.drivealert.detection.model.CalibrationResult
 import com.lhordkent.drivealert.ui.postauth.Stage3SyncRecordDetailScreen
 import com.lhordkent.drivealert.ui.postauth.RequestsScreen
+import com.lhordkent.drivealert.ui.postauth.WarningSoundScreen
 import com.lhordkent.drivealert.ui.theme.DriveAlertTheme
 import org.junit.Rule
 import org.junit.Test
@@ -66,9 +69,11 @@ class PostAuthFlowTest {
         composeRule.onNodeWithText("Connected Drivers").assertIsDisplayed()
         composeRule.onNodeWithText("Adrian Cruz").performScrollTo().performClick()
         composeRule.onNodeWithText("Stage 3 synchronization timeline").assertIsDisplayed()
-        composeRule.onNodeWithText("7:42 AM", substring = true).performScrollTo().performClick()
-        composeRule.onNodeWithText("Warning Stage").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithText("Shared by Adrian Cruz").assertIsDisplayed()
+        val alert = composeRule.onNodeWithText("Prolonged Eye Closure")
+        alert.performScrollTo().assertIsDisplayed()
+        alert.assert(hasClickAction().not())
+        composeRule.onNodeWithText("Clear history").performScrollTo().assertIsDisplayed()
+        captureNavigationScreen("shared-alert-history")
     }
 
     @Test
@@ -98,6 +103,7 @@ class PostAuthFlowTest {
 
     @Test
     fun monitoringPreviewCanPresentEveryLiveWarningStage() {
+        val darkTheme = mutableStateOf(true)
         val monitoring = mutableStateOf(
             ActiveMonitoringState(
                 isActive = true,
@@ -108,19 +114,25 @@ class PostAuthFlowTest {
             ),
         )
         composeRule.setContent {
-            DriveAlertTheme {
+            DriveAlertTheme(darkTheme = darkTheme.value) {
                 MonitoringPreviewScreen(MonitoringScenario.NORMAL, monitoring.value, {})
             }
         }
 
-        composeRule.onNodeWithText("Warning Stage 1").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithText("3").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithText("Yawning").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithText("Onboard speaker delivery pending", substring = true).performScrollTo().assertIsDisplayed()
-        composeRule.runOnIdle { monitoring.value = monitoring.value.copy(currentStage = WarningStage.STAGE_2) }
-        composeRule.onNodeWithText("fixed rest advisory", substring = true).performScrollTo().assertIsDisplayed()
-        composeRule.runOnIdle { monitoring.value = monitoring.value.copy(currentStage = WarningStage.STAGE_3) }
-        composeRule.onNodeWithText("Maximum Driver warning", substring = true).performScrollTo().assertIsDisplayed()
+        for (dark in listOf(true, false)) {
+            composeRule.runOnIdle {
+                darkTheme.value = dark
+                monitoring.value = monitoring.value.copy(currentStage = WarningStage.STAGE_1)
+            }
+            composeRule.onNodeWithText("Warning Stage 1").performScrollTo().assertIsDisplayed()
+            composeRule.onNodeWithText("3").performScrollTo().assertIsDisplayed()
+            composeRule.onNodeWithText("Yawning").performScrollTo().assertIsDisplayed()
+            composeRule.onNodeWithText("Onboard speaker delivery pending", substring = true).performScrollTo().assertIsDisplayed()
+            composeRule.runOnIdle { monitoring.value = monitoring.value.copy(currentStage = WarningStage.STAGE_2) }
+            composeRule.onNodeWithText("fixed rest advisory", substring = true).performScrollTo().assertIsDisplayed()
+            composeRule.runOnIdle { monitoring.value = monitoring.value.copy(currentStage = WarningStage.STAGE_3) }
+            composeRule.onNodeWithText("Maximum Driver warning", substring = true).performScrollTo().assertIsDisplayed()
+        }
     }
 
     @Test
@@ -176,6 +188,7 @@ class PostAuthFlowTest {
         val selected = mutableStateOf(stage1)
 
         composeRule.setContent { DriveAlertTheme { AlertDetailScreen(selected.value, {}) } }
+        composeRule.onAllNodesWithText("Monitoring session", ignoreCase = true).assertCountEquals(0)
         composeRule.onNodeWithText("Stage 1: Initial Warning").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("not eligible for Trusted Contact synchronization", substring = true).performScrollTo().assertIsDisplayed()
 
@@ -196,12 +209,13 @@ class PostAuthFlowTest {
         composeRule.setContent {
             DriveAlertTheme {
                 ScrollableScreen("Alert History", onBack = {}) {
-                    AlertHistoryScreen(events, listOf(record), WarningStage.STAGE_3, {}, onEventSelected = {})
+                    AlertHistoryScreen(events, listOf(record), AlertHistoryFilter.STAGE_3, {}, onEventSelected = {})
                 }
             }
         }
         composeRule.onAllNodesWithText("1 shared, 0 waiting").assertCountEquals(1)
         composeRule.onAllNodesWithText("Stage 3 sync:", substring = true).assertCountEquals(0)
+        composeRule.onAllNodesWithText("Session session").assertCountEquals(0)
         captureNavigationScreen("sharing-history-summary")
         composeRule.onNodeWithText("Prolonged Eye Closure").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("Yawning").performScrollTo().assertIsDisplayed()
@@ -209,25 +223,93 @@ class PostAuthFlowTest {
     }
 
     @Test
-    fun stage3DetailSupportsEverySharingState() {
-        val original = com.lhordkent.drivealert.postauth.Stage3SyncRecord(
-            "sync", java.time.LocalDateTime.now(), com.lhordkent.drivealert.postauth.SyncRecordKind.STAGE_3_TRANSITION,
-            setOf(com.lhordkent.drivealert.postauth.VisibleSign.YAWNING), SharingState.PENDING, eventCount = 2,
+    fun syncedFilterShowsOnlySharedStage3RecordsAtTheirWarningTimes() {
+        val startedAt = java.time.LocalDateTime.of(2026, 12, 1, 22, 23, 10)
+        val event = AlertEvent("local", startedAt, setOf(VisibleSign.HEAD_NODDING), WarningStage.STAGE_3)
+        val started = Stage3SyncRecord(
+            "started", startedAt.minusSeconds(7), SyncRecordKind.STAGE_3_TRANSITION,
+            setOf(VisibleSign.PROLONGED_EYE_CLOSURE), SharingState.SHARED,
+            periodEndedAt = startedAt,
         )
-        val selected = mutableStateOf(original.copy(sharingState = SharingState.SHARED))
-        composeRule.setContent { DriveAlertTheme { Stage3SyncRecordDetailScreen(selected.value, {}) } }
-        composeRule.onNodeWithText("This is one Stage 3 record.", substring = true).performScrollTo().assertIsDisplayed()
-        captureNavigationScreen("sharing-record-detail")
-
-        listOf(
-            SharingState.NO_CONTACT to "No approved contact",
-            SharingState.PENDING to "Pending",
-            SharingState.SHARED to "Shared",
-            SharingState.FAILED to "Failed",
-        ).forEach { (state, expectedText) ->
-            composeRule.runOnIdle { selected.value = original.copy(sharingState = state) }
-            composeRule.onNodeWithText(expectedText).performScrollTo().assertIsDisplayed()
+        val continued = started.copy(
+            id = "continued", occurredAt = startedAt, kind = SyncRecordKind.STAGE_3_PERSISTENCE,
+            signs = setOf(VisibleSign.YAWNING), periodEndedAt = startedAt.plusMinutes(1),
+        )
+        val unsynced = listOf(SharingState.PENDING, SharingState.FAILED, SharingState.NO_CONTACT).map { status ->
+            continued.copy(id = status.name, sharingState = status)
         }
+        val records = mutableStateOf(listOf(started, continued) + unsynced)
+        val filter = mutableStateOf(AlertHistoryFilter.ALL)
+
+        composeRule.setContent {
+            DriveAlertTheme {
+                ScrollableScreen("Alert History", onBack = {}) {
+                    AlertHistoryScreen(listOf(event), records.value, filter.value, { filter.value = it }, onEventSelected = {})
+                }
+            }
+        }
+
+        composeRule.onNodeWithText("Synced").performScrollTo().performClick()
+        composeRule.onNodeWithText("Stage 3 continued").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("10:24:10 PM").assertIsDisplayed()
+        composeRule.onNodeWithText("Stage 3 started").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("10:23:10 PM").assertIsDisplayed()
+        composeRule.onAllNodesWithText("Yawning").assertCountEquals(1)
+        composeRule.onNodeWithText("Head Nodding").assertDoesNotExist()
+        composeRule.onNodeWithText("Synced").performScrollTo()
+        captureNavigationScreen("sharing-history-synced")
+
+        composeRule.runOnIdle { records.value = unsynced }
+        composeRule.onNodeWithText("No synced alerts yet").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("All").performScrollTo().performClick()
+        composeRule.onNodeWithText("Head Nodding").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    fun sharedAlertDetailShowsDriverTimeAndSigns() {
+        val occurredAt = java.time.LocalDateTime.of(2026, 12, 1, 22, 25)
+        val record = Stage3SyncRecord(
+            "sync", occurredAt, SyncRecordKind.STAGE_3_TRANSITION,
+            setOf(VisibleSign.YAWNING), SharingState.SHARED,
+            sourceDriverName = "Test Driver", receivedAt = occurredAt.plusMinutes(10), eventCount = 2,
+        )
+        composeRule.setContent { DriveAlertTheme { Stage3SyncRecordDetailScreen(record, {}) } }
+        composeRule.onNodeWithText("Shared alert").assertIsDisplayed()
+        composeRule.onNodeWithText("Test Driver").assertIsDisplayed()
+        composeRule.onNodeWithText("Alert time").assertIsDisplayed()
+        composeRule.onNodeWithText("10:25 PM", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Detected signs").assertIsDisplayed()
+        composeRule.onNodeWithText("Yawning").assertIsDisplayed()
+        composeRule.onNodeWithText("Events counted in this period").assertDoesNotExist()
+        composeRule.onNodeWithText("Delayed synchronization").assertDoesNotExist()
+        composeRule.onNodeWithText("Record type").assertDoesNotExist()
+        captureNavigationScreen("sharing-record-detail")
+    }
+
+    @Test
+    fun warningSoundKeepsPreviewAndMinimumWithoutDebugControls() {
+        var preview: Pair<WarningSound, PreferredVolume>? = null
+        composeRule.setContent {
+            DriveAlertTheme {
+                WarningSoundScreen(
+                    selectedSound = WarningSound.DIGITAL_BEEP,
+                    selectedVolume = PreferredVolume.MEDIUM,
+                    onSoundSelected = {},
+                    onVolumeSelected = {},
+                    onBack = {},
+                    previewDelivery = WarningDeliveryStatus.DELIVERED,
+                    onPreviewSelection = { sound, volume -> preview = sound to volume },
+                )
+            }
+        }
+        composeRule.onNodeWithText(WarningSound.ALARM_CLOCK.label).performScrollTo().performClick()
+        composeRule.runOnIdle { assertEquals(WarningSound.ALARM_CLOCK to PreferredVolume.MEDIUM, preview) }
+        composeRule.onNodeWithText("Speaker preview: Delivered").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("Minimum is enforced").performScrollTo().assertIsDisplayed()
+        composeRule.onAllNodesWithText("dBA", substring = true).assertCountEquals(0)
+        composeRule.onAllNodesWithText("Device application").assertCountEquals(0)
+        composeRule.onAllNodesWithText("Debug speaker test").assertCountEquals(0)
+        captureNavigationScreen("warning-sound-cleanup")
     }
 
     @Test
@@ -235,7 +317,7 @@ class PostAuthFlowTest {
         composeRule.setContent {
             DriveAlertTheme {
                 RequestsScreen(
-                    incoming = emptyList(), outgoing = emptyList(), onAccept = {}, onDecline = {}, onCancel = {}, isLoading = true,
+                    incoming = emptyList(), onAccept = {}, onDecline = {}, isLoading = true,
                 )
             }
         }
@@ -257,7 +339,7 @@ class PostAuthFlowTest {
     }
 
     @Test
-    fun homeCameraPreviewAndSettingsMonitoringActivityNavigateAndCapture() {
+    fun homeCameraPreviewAndSettingsKeepMonitoringActivityHidden() {
         launchSignedIn(AuthenticationEntry.RESTORED)
         composeRule.onNodeWithText("Continue to Home").performScrollTo().performClick()
         composeRule.onNodeWithText("Preview Camera").assertIsDisplayed()
@@ -275,7 +357,7 @@ class PostAuthFlowTest {
         composeRule.onNodeWithText("Manage device access").assertIsDisplayed()
         captureNavigationScreen("device-access-shortcut")
         composeRule.onNodeWithText("Manage device access").performClick()
-        composeRule.onNodeWithText("Subscriptions & Drivers").assertIsDisplayed()
+        composeRule.onNodeWithText("Additional Drivers").assertIsDisplayed()
         composeRule.onNodeWithContentDescription("Back").performClick()
         composeRule.onNodeWithText("Device Connection").assertIsDisplayed()
         composeRule.onNodeWithText("Manage device access").performClick()
@@ -288,12 +370,10 @@ class PostAuthFlowTest {
         composeRule.onNodeWithContentDescription("Back").performClick()
         composeRule.onNodeWithContentDescription("Back").performClick()
         composeRule.onNodeWithText("Settings").performClick()
-        composeRule.onNodeWithText("Monitoring Activity").performScrollTo().assertIsDisplayed()
-        captureNavigationScreen("settings")
-        composeRule.onNodeWithText("Monitoring Activity").performClick()
-        composeRule.onNodeWithText("Monitoring Activity").assertIsDisplayed()
-        composeRule.onNodeWithContentDescription("Back").performClick()
         composeRule.onNodeWithText("Driver Settings").assertIsDisplayed()
+        composeRule.onAllNodesWithText("Monitoring Activity").assertCountEquals(0)
+        captureNavigationScreen("settings")
+        composeRule.onNodeWithText("Monitoring Logs").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("Switch to Trusted Contact view").performScrollTo().performClick()
         composeRule.onNodeWithText("Settings").performClick()
         composeRule.onAllNodesWithText("Monitoring Activity").assertCountEquals(0)
@@ -329,13 +409,9 @@ class PostAuthFlowTest {
                     onCompleteSetup = postAuthViewModel::completeDriverSetup,
                     onFilterChange = postAuthViewModel::selectAlertFilter,
                     onSendTrustedContactRequest = postAuthViewModel::sendTrustedContactRequest,
-                    onSendDriverRequest = postAuthViewModel::sendDriverRequest,
-                    onAcceptDriverIncomingRequest = postAuthViewModel::acceptDriverIncomingRequest,
                     onAcceptTrustedIncomingRequest = postAuthViewModel::acceptTrustedIncomingRequest,
-                    onDeclineDriverIncomingRequest = postAuthViewModel::declineDriverIncomingRequest,
                     onDeclineTrustedIncomingRequest = postAuthViewModel::declineTrustedIncomingRequest,
                     onCancelDriverOutgoingRequest = postAuthViewModel::cancelDriverOutgoingRequest,
-                    onCancelTrustedOutgoingRequest = postAuthViewModel::cancelTrustedOutgoingRequest,
                     onRevokeDriverContact = postAuthViewModel::revokeDriverContact,
                     onDisconnectDriver = postAuthViewModel::disconnectDriver,
                     onWarningSoundChange = postAuthViewModel::selectWarningSound,

@@ -1,5 +1,9 @@
 package com.lhordkent.drivealert.monitoring
 
+import com.lhordkent.drivealert.detection.model.FaceAttributeResult
+import com.lhordkent.drivealert.detection.model.MASK_ACTIVATE_THRESHOLD
+import com.lhordkent.drivealert.detection.model.MASK_CLEAR_THRESHOLD
+import com.lhordkent.drivealert.detection.model.RegionalVisibility
 import com.lhordkent.drivealert.postauth.PreferredVolume
 
 enum class VisibilityIssue {
@@ -8,6 +12,26 @@ enum class VisibilityIssue {
     BOTH_REGIONS_OBSTRUCTED,
     FACE_UNAVAILABLE,
     INSUFFICIENT_LIGHTING,
+}
+
+internal val VisibilityIssue.includesLowerFace: Boolean
+    get() = this == VisibilityIssue.LOWER_FACE_OBSTRUCTED || this == VisibilityIssue.BOTH_REGIONS_OBSTRUCTED
+
+internal enum class LowerFaceWarningEvidence { CLEAR, UNCERTAIN, SUPPORTED }
+
+internal fun RegionalVisibility.forWarnings(evidence: LowerFaceWarningEvidence): RegionalVisibility =
+    if (evidence == LowerFaceWarningEvidence.CLEAR) copy(lowerFaceObstructed = false) else this
+
+internal fun FaceAttributeResult?.lowerFaceWarningEvidence(nowMs: Long, declared: Boolean): LowerFaceWarningEvidence {
+    if (declared) return LowerFaceWarningEvidence.SUPPORTED
+    val sampledAt = this?.timestampMs ?: return LowerFaceWarningEvidence.CLEAR
+    val score = probabilities?.mask ?: return LowerFaceWarningEvidence.CLEAR
+    if (!available || nowMs - sampledAt !in 0L..1_000L || score !in 0f..1f) return LowerFaceWarningEvidence.CLEAR
+    return when {
+        score >= MASK_ACTIVATE_THRESHOLD -> LowerFaceWarningEvidence.SUPPORTED
+        score < MASK_CLEAR_THRESHOLD -> LowerFaceWarningEvidence.CLEAR
+        else -> LowerFaceWarningEvidence.UNCERTAIN
+    }
 }
 
 enum class DriverAccessoryMode(
@@ -63,8 +87,9 @@ class VisibilityAlertController(
     private val lowerFaceDelayMs: Long = 3_000L,
     private val faceUnavailableDelayMs: Long = 3_000L,
     private val recoveryDelayMs: Long = 2_000L,
-    private val reminderIntervalMs: Long = 30_000L,
+    private val reminderIntervalMs: Long = 15_000L,
     private val lightingDelayMs: Long = 3_000L,
+    private val lightingReminderIntervalMs: Long = 30_000L,
 ) {
     private var activeIssue: VisibilityIssue? = null
     private var candidateStartedAtMs: Long? = null
@@ -79,25 +104,30 @@ class VisibilityAlertController(
     val reportedIssue: VisibilityIssue?
         get() = lastReportedIssue
 
+    internal fun lowerFaceWarningEpisode(issue: VisibilityIssue?): Long? =
+        candidateStartedAtMs.takeIf { issue?.includesLowerFace == true && activeIssue == issue }
+
     init {
         require(lowerFaceDelayMs >= 0L)
         require(faceUnavailableDelayMs >= 0L)
         require(recoveryDelayMs >= 0L)
         require(reminderIntervalMs > 0L)
         require(lightingDelayMs >= 0L)
+        require(lightingReminderIntervalMs > 0L)
     }
 
     fun update(
         timestampMs: Long,
         issue: VisibilityIssue?,
         lighting: FaceLightingAssessment? = null,
+        lowerFaceWarningSupported: Boolean = true,
     ): List<VisibilityAlertEffect> {
         if (issue == null) {
             if (activeIssue == VisibilityIssue.INSUFFICIENT_LIGHTING && lighting != null &&
                 !lighting.hasFreshGoodSample(timestampMs)) {
                 // Checking a new dark interval or waiting for samples is not
                 // observed recovery from the previously reported episode.
-                pauseLightingQualification()
+                pauseQualification()
                 recoveryStartedAtMs = null
                 return emptyList()
             }
@@ -109,6 +139,11 @@ class VisibilityAlertController(
             val shouldClear = lastReportedIssue != null
             clearEpisode()
             return if (shouldClear) listOf(VisibilityAlertEffect.Clear) else emptyList()
+        }
+        if (issue.includesLowerFace && !lowerFaceWarningSupported) {
+            if (lowerFaceWarningEpisode(issue) != null) return emptyList()
+            val independentIssue = VisibilityIssue.EYE_REGION_OBSTRUCTED.takeIf { issue == VisibilityIssue.BOTH_REGIONS_OBSTRUCTED }
+            return update(timestampMs, independentIssue, lighting)
         }
         recoveryStartedAtMs = null
         // Lighting qualifies from new facial samples, never elapsed missing-face
@@ -131,17 +166,18 @@ class VisibilityAlertController(
             VisibilityIssue.INSUFFICIENT_LIGHTING -> lightingDelayMs
         }
         val startedAt = checkNotNull(candidateStartedAtMs)
+        val repeatInterval = if (issue == VisibilityIssue.INSUFFICIENT_LIGHTING) lightingReminderIntervalMs else reminderIntervalMs
         if (!notified && evidenceAtMs - startedAt >= requiredDelay) {
             notified = true
             lastReportedIssue = issue
             // A changed attribution is still the same uninterrupted visibility
             // problem. Update its UI, but do not restart spoken reminders.
-            val announce = lastNotifiedAtMs?.let { evidenceAtMs - it >= reminderIntervalMs } ?: true
+            val announce = lastNotifiedAtMs?.let { evidenceAtMs - it >= repeatInterval } ?: true
             if (announce) lastNotifiedAtMs = evidenceAtMs
             return listOf(VisibilityAlertEffect.Notify(issue, announce))
         }
         val lastNotified = lastNotifiedAtMs
-        if (notified && lastNotified != null && evidenceAtMs - lastNotified >= reminderIntervalMs) {
+        if (notified && lastNotified != null && evidenceAtMs - lastNotified >= repeatInterval) {
             lastNotifiedAtMs = evidenceAtMs
             lastReportedIssue = issue
             return listOf(VisibilityAlertEffect.Notify(issue))
@@ -196,10 +232,10 @@ class VisibilityAlertController(
 
     private fun recover(timestampMs: Long): List<VisibilityAlertEffect> {
         if (activeIssue == null) return emptyList()
-        if (activeIssue == VisibilityIssue.INSUFFICIENT_LIGHTING) {
-            // Keep the reported episode during recovery, but a new dark interval
-            // must qualify again even if the notification has not cleared yet.
-            pauseLightingQualification()
+        if (activeIssue == VisibilityIssue.INSUFFICIENT_LIGHTING || activeIssue?.includesLowerFace == true) {
+            // Fresh obstruction or darkness must qualify again even while an
+            // earlier notification is still visible during recovery.
+            pauseQualification()
         }
         if (lastReportedIssue == null) {
             clearEpisode()
@@ -211,7 +247,7 @@ class VisibilityAlertController(
         return listOf(VisibilityAlertEffect.Clear)
     }
 
-    private fun pauseLightingQualification() {
+    private fun pauseQualification() {
         candidateStartedAtMs = null
         lightingEpisodeStartedAtMs = null
         notified = false

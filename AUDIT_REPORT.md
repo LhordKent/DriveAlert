@@ -1,6 +1,228 @@
 # DriveAlert System Audit — 2026-11-11
 
-## Current status (plain English) — last updated 2026-11-16
+## Current status (plain English) - last updated 2026-12-02
+
+- **Synced Driver Alerts (2026-12-02).** Driver Alert History has a Synced filter showing successfully shared Stage 3 records with their warning times and detected signs. Stage 3 started and Stage 3 continued have distinct labels. The Android build, 364 unit tests, and three emulator UI tests passed. Installed in place on the TECNO LE6h and Huawei JLN-LX1 at 12:59 AM Manila on December 2. Both installed APKs matched the tested build, both apps launched, and the existing database and settings directories were preserved. Verified the new filter on the TECNO with its existing shared records.
+
+- **Facial visibility reminder timing (2026-12-02).** Blocked eyes, blocked mouth, both regions blocked, and loss of face tracking repeat after 15 seconds. Low-light reminders remain at 30 seconds. The first facial warning still qualifies after 3 seconds, and recovery still takes 2 seconds. The Android build and all 364 unit tests passed. Signed APK: `output/DriveAlert-2026-12-02-15s-face-reminders.apk`. Installed in place on the TECNO LE6h and Huawei JLN-LX1. Both installed APK hashes matched, both apps opened, and each phone retained its existing database and settings directories. Physical speaker verification is pending.
+
+- **Monitoring Activity hidden (2026-12-02).** Android Driver Settings no longer offers the Monitoring Activity screen. Driver Home can still start monitoring and open Camera Preview. Monitoring Logs remain in Settings. The Android build, 364 unit tests, and three emulator UI tests passed. Installed in place on the Huawei JLN-LX1 at 12:21 AM Manila on December 2. The installed APK matched the tested build, the app launched, and the existing database and settings directory were preserved.
+
+- **TECNO time-format update (2026-12-01).** Installed `output/DriveAlert-2026-12-01-ui-time-cleanup.apk` in place. The installed APK hash matched, the app opened, and the original package identity, local database and settings directories were preserved.
+
+- **Warning Sound, Alert History and time display (2026-12-01).** Removed the Device application and Debug speaker test panels, kept sound previews and the minimum-volume notice, and hid session IDs in Alert History and Alert Detail. Android and web show 12-hour clock times with AM/PM, including Monitoring Logs, Trusted Contact alerts and admin payment history. Both builds passed, along with 364 Android unit tests, nine Android emulator checks, 77 web unit and component tests, and six browser tests. The signed APK is at `output/DriveAlert-2026-12-01-ui-time-cleanup.apk`. Website publishing is pending.
+
+- **Stage 3 eye-closure alarm (2026-12-01).** After the spoken advice finishes, the selected alarm now repeats about every 2.3 seconds while both eyes stay closed. Passed all 364 Android unit tests, the Android build, and the camera speaker test with a simulated player. The signed APK is available at `output/DriveAlert-2026-12-01-stage3-eye-alarm.apk`. Physical speaker playback still needs a parked test.
+
+- **Automatic Android history cleanup (2026-12-01).** All 18 focused emulator tests passed. Triggered the registered hourly cleanup job against an isolated database with one-day retention. It removed expired alerts and logs with their associated signs and events, while preserving recent records, active sessions, Manual-mode history, and calibration.
+
+- **Huawei update (2026-12-01).** Installed the same software audit APK as the TECNO on the Huawei JLN-LX1 at 10:05 PM Manila. Verified the installed APK and preservation of the local database and settings directories. The app opened to the sign-in screen.
+
+- **Release acceptance retest (2026-12-01).** The payment backend and checkout screens passed with simulated Maya responses. The browser suite reproduced a password-reset failure immediately after logout. A separate browser run that waited for the reset page successfully replaced the password. See the [acceptance retest](#release-acceptance-retest--2026-12-01).
+
+- **TECNO update and backend release (2026-12-01).** Installed the software audit fixes on the TECNO at 8:37 PM Manila. The app stayed signed in, and its local database and settings files were preserved. The notification Worker, Firestore rules, and website are live. The database migration applied successfully and the existing Firestore indexes match the project.
+
+- **Audit fixes 1–4 (2026-12-01).** The separate fix branch prevents overlapping Stage 3 sends, closes stale deliveries after reapproval, preserves web signup details on another browser or Android, and labels delayed messages in Manila time. See the [regression retest](#audit-fixes-14-and-regression-retest--2026-12-01). Issue 5 is deferred.
+
+- **Hard test without IoT (2026-12-01).** Reproduced two Stage 3 retry failures, incomplete profiles when signup moves browsers, misleading delayed-alert times, and malformed requests returning server errors. The [current software hard test](#software-hard-test-without-iot--2026-12-01) records the results and coverage.
+
+- **Primary driver identity (2026-12-01).** Android shows who added an active shared device, using the name saved with the grant and the primary driver's email from the Worker. The Worker verifies that the signed-in additional driver still has active access. The Android build, 361 unit tests, two emulator screen tests, and 42 Worker tests passed. Deployed the Worker and installed the APK in place on the TECNO at 12:41 AM Manila. Verified the name and email on the live shared device, the installed APK hash, and preservation of the app data and sign-in.
+
+- **Android invite and device directions (2026-12-01).** The Trusted Contact invite explains which details are shared, including the saved phone number after approval, without displaying the sender's name or email. Additional Drivers uses plain Bluetooth pairing and registration directions. Passed 361 Android unit tests and two emulator screen tests. Installed in place on the TECNO and verified its app data and sign-in were preserved. The emulator was shut down.
+
+- **Hard test without IoT (2026-11-30).** Reproduced duplicate Stage 3 push submissions during overlapping retries and loss of sign-up details when a contact first signs in through a different browser. The tested app, portal, database and server results are in the [software hard-test report](#software-hard-test-without-iot--2026-11-30).
+
+- **Timing audit (2026-11-30).** Added the teammate handoff in [DriveAlert timing audit](TIMING_AUDIT.md), covering alerts, speaker playback, camera recovery, contact delivery, checkout and retention. Verified 363 Android unit tests, 73 web tests, 44 Worker tests, 37 Firestore emulator tests and two native firmware checks. Real camera and speaker latency and live push delivery still need measurement.
+
+- **Bluetooth recovery (2026-11-30).** On the Starting camera screen, replaced the two Bluetooth recovery buttons with “Go back to Bluetooth setup”. It keeps the manual-restart confirmation and opens Bluetooth discovery on the phone. Passed the Android build, three focused unit tests, and an emulator test for Cancel and confirmation. Installed the APK on the TECNO at 1:33 AM Manila with app data preserved. The installed APK hash and launch were verified.
+
+### 2026-11-30 — Sandbox checkout rollout
+
+- **Physical additional-driver check (2026-11-30).** The user reported Gabriel Borces could connect and use the camera on the second tap of the saved Bluetooth device. The first attempt showed a provisioning-status message. TECNO logs show Wi-Fi setup completed at 1:17 AM Manila. The exact cause of the first failure was not captured.
+
+- **Admin receipt labels (2026-11-30).** The web preview identifies the additional driver, labels the main driver as the person who started checkout, and displays “Payment successful” with the amount and confirmation time. The reference is hidden. The user asked to preview the change before publishing.
+
+- **Hosted card form fix (2026-11-30).** Cloudflare Workers rejected the redirect mode used for outgoing Maya requests. Switched to manual redirects with status handling, added one reference-checked creation retry, and deployed the Worker. The affected live order recovered a Maya-hosted link, and the TECNO displayed Resume checkout. The live card submission is pending.
+
+- The ₱500 sandbox checkout is enabled on the live Worker. The Firebase rules, index, and web admin Payment history are published. Cloudflare checks payment status every two minutes.
+- The live TECNO owner session received HTTP 200 from checkout and HTTP 403 from the admin-only receipt endpoint. The current web assets serve both admin and payment return.
+- Passed 363 Android unit tests, 7 Android checkout screen checks, 43 Worker tests, 37 Firestore rules tests, 73 web unit/component tests, and 20 browser tests. Four cross-platform browser audit cases were skipped. Actual Maya Sandbox payment and cancellation passed with isolated Firebase data. Duplicate starts and repeated confirmation produced one receipt. A full payment on the live Firebase project and physical camera pairing are still untested.
+
+### 2026-11-30 — Email searches with no match
+
+- On Android, both invite screens show **No match found for this email** below the search field and offer a connection code as a fallback.
+- The APK built and 363 Android unit tests, nine Android emulator checks, and six email lookup service tests passed. Physical-phone testing of the message is pending.
+
+### 2026-11-29 — Maya Sandbox additional-driver checkout
+
+- At 11:54 PM Manila, installed the background payment-status cleanup on the TECNO LE6h with app data preserved. The build and Android unit tests passed. Opened Additional Drivers on the phone and verified that the warning only triggered by opening the tab is gone.
+
+- At 11:18 PM Manila, updated the TECNO preview in place with standard payment labels and one short sandbox disclaimer. The APK hash matched, its app identity and data directories stayed the same, and DriveAlert opened. All seven Android checkout checks and three focused browser tests passed after the wording change.
+
+- Installed the Android preview on the TECNO LE6h at 11:14 PM Manila. The updated app opened, its APK hash matched, and its original install time, app identity, and data directories were preserved. The payment server and admin website still need the coordinated rollout.
+
+- Checkpointed current Android, web, and Worker source as `a2af245d` on GitHub, then implemented checkout on `codex/maya-sandbox-checkout`.
+- Android **Additional Drivers** shows a one-time ₱500 test checkout. The Worker independently verifies payment and activates the new driver's access in Firestore. The web admin shows successful test payments per device.
+- Passed 363 Android unit tests, 7 Android checkout screen tests, 43 Worker tests, 37 Firestore rules tests, 73 web unit and component tests, and 20 browser tests. A real Maya Sandbox test card completed the flow through background activation in Firestore Emulator and produced exactly one admin receipt. The release still needs deployment approval, a dedicated Maya Sandbox webhook, and a physical Bluetooth pairing check. See `output/sandbox-checkout-verification/TEST_RESULTS.md`.
+
+### 2026-11-28 — Cancel stale mouth-blocked warnings
+
+- A clear mask reading below 0.50 cancels the automatic warning countdown. To speak, the app now needs fresh mask evidence of at least 0.80 from the same warning interval, including after waiting for Stage 3 audio.
+- Replayed the recorded false warning and confirmed it stays silent. Sustained obstruction still qualifies and stale readings cannot trigger speech. All 363 Android unit tests passed, and the APK and instrumentation sources built.
+- Installed and launched `output/DriveAlert-2026-11-28-mouth-warning-freshness.apk` on the TECNO LE6h at 9:26 PM Manila. The installed hash, original app identity, and launch were verified. Parked-camera comparisons with an uncovered mouth and a real mask are pending.
+
+### 2026-11-28 — More tolerant Regional Lighting
+
+- Lowered the Regional brightness cutoffs from 15/35 to 10/30. Previously usable checks continue through brief bad light if the camera has fresh, valid measurements. A lighting-driven pause now needs five continuous seconds of bad light.
+- All 360 Android unit tests passed. The APK and Android instrumentation sources built. Installed `output/DriveAlert-2026-11-28-regional-lighting-5s.apk` in place on the TECNO LE6h at 4:10 PM Manila and verified its hash, original app identity, and launch. Parked-camera retesting is pending.
+- A later TECNO trace caught the reported “Mouth blocked” warning while lighting passed and the current mask score was zero. Earlier mask-score spikes had kept the obstruction flag on, which withheld the mouth reading. Two confirmed yawns also appeared when the mouth reading was available. The follow-up alert the user described as a yawn had Stage 3 and eye-closure records in the captured window, with no new yawn record. The user stopped monitoring.
+
+### 2026-11-28 — Edit profile now includes suffix
+
+- Android and web show **Suffix (optional)** after Last name. Edit profile fills in the saved value. Users can add, change, or clear it, and the name shown with their connection code updates on save.
+- Passed 357 Android unit tests, two Android emulator tests, 73 web unit and component tests, and seven browser tests. The browser and Firebase emulator checks verified saved edits and removal. The live website serves the tested build.
+- Installed the signed Regional build on the TECNO at 3:20 PM Manila. The installed APK matches `output/DriveAlert-2026-11-28-edit-profile-suffix.apk`. The app UID and original installation time match, and DriveAlert opened successfully.
+
+### 2026-11-28 — Web admin device directory
+
+- Built a separate read-only admin page with the DriveAlert logo and portal styling. It lists each device and its main driver. Open a device to see active and pending additional drivers.
+- The web app and Worker require the account's verified Firebase admin claim. The Worker returns only device labels, driver names, and current access status. Simulated payments and Trusted Contacts are absent from the admin page.
+- Published Firebase Hosting release `fa1aa6b6e60ddf0f` and Worker version `cd4463ea-cfc1-4b69-b4ec-c1480b6d5514`. Provisioned the designated Firebase Auth account with the admin role. Confirmed live browser sign-in, one real device with its main driver, one additional driver in the detail view, and sign-out. The live API returned 401 when signed out and 403 without the admin role. Verified the served assets match the local build.
+
+### 2026-11-28 — Regional lighting on Android
+
+- The new default checks light near each eye and the mouth. One shaded feature can pause its own reading while the other signs remain available. Very dark views still pause all checks and follow the existing whole-face warning timing.
+- Built the Regional and Classic fallback APKs in `output/`. Both passed 357 unit tests and compiled Android instrumentation tests. The old method remains available through the build flag, with no Settings switch.
+- Installed the Regional APK on the TECNO LE6h as an in-place update at 3:07 PM Manila. The installed APK hash matched, the app UID and original installation time stayed the same, and DriveAlert opened. Parked-camera and audible warning checks are pending. No ESP32 reflash is needed.
+- The driver reported normal operation in bright light and false mouth-blocked warnings with light behind them. The follow-up parked trace was a deliberate mask-on trial and did not reproduce the reported false warning. All 72 logged mouth lighting samples stayed available. The trace contained a Stage 1 eye-closure warning. The eye posture at that point was unlabeled. The original false warning remains open.
+- The driver later reported that a yawn held for about seven seconds gave no warning and a second attempt did. The phone had already rotated out those readings. The follow-up trace captured an idle preview without driver lock, so the cause of the missed yawn remains open.
+
+### 2026-11-27 — Light and Dark appearance
+- Added **Settings → Appearance** on Android and web. Dark is the default. The choice is saved on the phone or in the browser and applies to sign-in, settings, monitoring, and alert screens. Android also updates the system bar icons.
+- Android and web builds passed. All 346 Android unit tests, 23 Android emulator tests, 69 web unit and component tests, and 10 browser tests passed. Verified the Android appearance setting, system bars after recreation, and all three warning stages.
+- Light mode is live on Firebase Hosting. The served HTML, JavaScript, and CSS match the tested build. The signed Android installer is `output/DriveAlert-2026-11-27-light-mode.apk`. Its signature matches the prior release. No physical phone was connected for installation.
+
+### 2026-11-27 — Published sign-up and invitation-name updates
+- The website, Firestore rules, and invitation Worker are live. Verified the served web assets against the tested build, read back the active rules, and confirmed the new Worker version serves traffic. The live form passed checks at desktop and phone widths without creating accounts. The live Firebase policy passed the password boundary and special-character checks.
+- Release tests passed on the signed APK and local Firebase. All 10 Android, six browser, 37 Firestore rules, and 20 Worker checks passed. Tests covered email verification and profile edits with and without a suffix, sign-in with an older password, and replacing it through the reset email.
+- The signed Android installer is `output/DriveAlert-2026-11-27-signup-suffix-and-password.apk`. Its signing certificate matches the previous installer. No physical phone was connected for installation.
+
+### 2026-11-27 — Stronger passwords for sign-ups and resets
+- Live Firebase Authentication now requires at least eight characters with an uppercase letter, a lowercase letter, and a special character. A digit is optional. Existing passwords remain valid for sign-in.
+- Read back the live settings and checked valid and invalid samples through the Firebase SDK without creating or changing an account. Android and web sign-up now explain and check the same requirements before submission. Both builds passed, along with 345 Android unit tests, nine Android emulator tests, 69 web unit and component tests, and three browser tests.
+
+### 2026-11-27 — Optional suffix on Android and web sign-up
+- **Suffix (optional)** follows Last name. First, middle, and last name fields remove numbers during typing or pasting. The suffix allows numbers, trims surrounding spaces, and is saved with the profile after email verification if filled in. Full names and new invitations include it, and editing other profile details preserves it.
+- Passed 345 Android unit tests, nine Android emulator sign-up and authentication checks, 68 web unit and component tests, five browser tests, 37 Firestore rules tests, and 20 Worker tests. The browser sign-up test verified the name after email verification, sign-in, and a profile edit. The Android and web builds passed.
+- The Firebase rules, website, and Worker are live. The Android installer is ready and physical-device installation is pending.
+
+### 2026-11-25 — Show additional driver names and phone numbers
+- The read-only Worker route checks device ownership and current membership, then returns the saved phone number. Android omits the Active · Demo subscription row label. Passed 345 Android unit tests and 20 Worker tests, including the Firebase emulator integration. Android UI tests compiled. The Android emulator lacked disk space, so the list was verified on the updated TECNO with an existing membership. Worker version `91473325-f0ae-4c50-8540-7e51d6306046` is live. Installed in place at 11:12 PM Manila with app data preserved.
+
+### 2026-11-25 — Fix BLE provisioning status text
+- Corrected a garbled ellipsis in the saved-network check message. Android build and unit tests passed. Installed in place on the TECNO at 11:00 PM Manila and verified the account, settings, and alert database.
+
+### 2026-11-25 — Match the Remove driver button to Search
+- Subscriptions & Drivers uses the same filled red button for Remove driver and Search. Removal still requires confirmation. Built the debug APK and passed Android unit tests. Included in the 11:00 PM Manila TECNO update.
+
+### 2026-11-25 — Remove ended device access from the lists
+- Pending and active entries are shown. Removed drivers and other ended entries disappear from the primary driver list and the recipient’s shared devices. Firestore retains ended records so the camera can reject old credentials. Passed five emulator UI checks and Android unit tests. Installed on the TECNO with account, settings, and alert database preserved.
+- Published D1 migration 0003, the Worker, and Firebase Hosting. Verified the web assets, a signed-in device lookup, and a Trusted Contact match without sending an invitation.
+
+### 2026-11-25 — Immediate additional-driver access
+- Add driver grants access in one owner-only demo transaction. Existing pending grants can be activated by the primary driver without a second demo event. The first authenticated Bluetooth session presents a one-time notice.
+- Passed 345 Android unit tests, 11 emulator UI and storage tests, 37 Firestore rules tests, and 19 Worker tests. Candidate APK is F:/DriveAlert-direct-device-access-2026-11-25/android/app/outputs/apk/debug/app-debug.apk. Published the Firestore rules and verified their live source. Installed the matching APK on the TECNO at 10:23 PM Manila and confirmed the original account, settings, and alert database. Physical Bluetooth verification is pending.
+
+### 2026-11-25 — Email-first additional-driver invitations
+- Removed the email discovery switch in the updated Android and web clients. Exact-email lookup finds active, verified recipients eligible for the invitation. The primary driver’s device invitation starts with email, keeps the connection-code option, and shows the name and email before Send invite. Device access starts after the recipient accepts. The registered-device warning points to Settings and Subscriptions & Drivers.
+- Passed 345 Android unit tests, four Android emulator UI tests, 65 web unit/component tests, five browser tests, 19 Worker tests and 35 Firestore emulator tests. The Worker dry-run and web production build passed. Signed Android candidate is F:/DriveAlert-device-invite-release-2026-11-25/android/app/outputs/apk/debug/app-debug.apk. Installed on the TECNO in place at 10:09 PM Manila. Verified the installed APK, original installation, saved account, settings, and alert database, and reopened DriveAlert. D1 migration 0003, the Worker, and the website are now in production.
+
+### 2026-11-25 — Camera disconnect wording
+- The connected camera confirmation now says **Disconnect camera?** and uses **Disconnect** for the action. All three camera connection emulator tests passed. Installed on the TECNO as an in-place update and verified the original package identity, database, and preferences directories.
+
+### 2026-11-25 — Connected Drivers row alignment
+- Centered **Disconnect** vertically beside the driver’s name, email, and phone, with the alert summary below. Passed 345 Android unit tests and three emulator tests covering alignment, confirmation and cancel, opening records, and relationship revocation. Installed in place on the TECNO and verified the signed-in account, settings, and alert database.
+
+### 2026-11-25 — Contacts row alignment
+- Moved **Remove** beside the three-line contact details and centered it vertically. All 345 Android unit tests passed. Installed on the TECNO with the account, settings, and alert database intact. Verified both rows and opened and canceled the removal confirmation.
+
+### 2026-11-25 — Contacts and Connected Drivers
+- Android shows equal **Invite** and **Sent requests** buttons and a dedicated pending-request screen. Both Android views and the web Connected Drivers list show name, email, and stored phone for approved peers. The Worker checks the approval and owner for each lookup. Pending and disconnected accounts cannot receive the number.
+- Passed 345 Android unit tests, four Android emulator UI tests, 65 web unit/component tests, five browser tests, and 18 Worker tests including Firebase emulator access checks. Published the Worker and website and verified an existing approved driver’s details live. Installed the Android update on the TECNO in place and verified the signed-in account, settings, and alert database. The Huawei was unavailable.
+
+### 2026-11-25 — Required phone numbers and simpler Account profile
+- Android and web signup and profile edits in the updated source require exactly 11 digits with any prefix. The phone field no longer says optional, and the web Account page omits User role and Account status. Firebase Hosting now serves the new web build. Verified the live signup assets and signed-in Account page after deployment.
+- Passed 345 Android unit tests, 65 web unit and component tests, web typecheck, lint and production build, and three browser tests with local Firebase emulators. The browser tests covered blank signup, legacy-profile editing, malformed numbers, and saving a valid number. The Android update was installed in place on the TECNO and the account, settings, and alert database were verified. The Huawei was unavailable.
+
+### 2026-11-25 — Trusted Contact lookup by email
+- The Android Driver can search for a Trusted Contact by exact email, see the name and verified email, and send a separate in-app invitation. **Find me by email** is off by default and available in Trusted Contact Settings on Android and web. The connection code option is still available.
+- The Worker checks the account roles and contact consent, limits repeated searches, and rechecks the short-lived match before sending. The invite uses the Driver's Firebase token and existing Firestore rules.
+- Passed 345 Android unit tests, three Android emulator tests, 65 web unit and component tests, a browser opt-in/out test, 35 Firestore rules tests, and 16 Worker tests including a Firebase emulator integration test. The Android emulator used the real HTTP client, local Worker handler, and Firebase emulators to look up, send, and accept. Deployed the dedicated read-only Firebase Auth credential, D1 migration, Worker, Firestore rules, and website on 2026-11-25. Confirmed the opt-in setting was off in the signed-in live website, and verified that the in-place TECNO update retained the account, app settings, and alert database. Full lookup and invitation verification used emulators. The Huawei was unavailable for this rollout.
+
+### 2026-11-25 — Conditional hotspot prompt after Bluetooth setup
+- Restored the **Turn on your hotspot** popup after Bluetooth setup completes, when Android reports the tethered hotspot is off. Confirmed on or unknown states keep the popup hidden. Cancel allows another Wi-Fi network.
+- Android build and all three focused setup unit tests passed. Candidate is `output/DriveAlert-2026-11-25-conditional-hotspot-prompt.apk`. All four Android 35 emulator UI tests passed. The real Android hotspot was toggled, and camera Bluetooth completion was simulated. Confirmed no popup before Bluetooth completion, a popup after setup with the hotspot off, and no popup with the hotspot on. TECNO-only installation and physical validation are pending USB access.
+
+### 2026-11-25 — Read-only Trusted Contact alert rows
+- Shared alerts display the time and detected signs as plain rows on Android and on the web dashboard and driver history. The rows have no arrows, links, or tap actions. Clear history is still available, and existing direct web record links work.
+- Verification passed for 61 scoped web unit/component tests, seven browser checks, 343 Android unit tests, and two Android emulator checks. Firebase Hosting version e9896e186845298c went live at 00:34 Manila. Verified all four published assets and the live history. Installed the matching APK on both phones in place and verified both original alert databases, settings directories, and signed-in accounts.
+
+### 2026-11-25 — Simpler Trusted Contact alert records
+- Web and Android now show the driver, one alert time, and detected signs. Shared history rows show the alert time and signs. Removed record type, period start/end rows, event count, session ID, delivery and sync indicators, and the repeated detail explanations. The record data and sync behavior are preserved.
+- Both builds passed. Verified desktop and phone-width web layouts, 65 web unit and component tests, seven browser checks with one startup timeout passing on rerun, 343 Android unit tests, and two Android emulator checks. Installed the verified APK on both the TECNO LE6h and Huawei JLN-LX1 as in-place updates. Both retained the original installation identity, alert database, app settings, and signed-in account. Deployed the shared-alert changes to Firebase Hosting at 00:23 Manila. All four published files matched the tested Hosting build, and an existing live alert showed the three simplified fields.
+
+### 2026-11-24 — Live Stage 3 sync to Huawei and web
+- The live Stage 3 record reached Firestore at 23:56:41.321 Manila and was visible in the Trusted Contact portal by 23:56:41.603. The TECNO generated it and acknowledged upload about 1.4 seconds after queuing it. The Huawei cached the same record through DriveAlert, with a Firestore snapshot time of 23:56:41.388 Manila, about 67 ms after upload. The user saw it in the Huawei app. The Huawei was signed in as the contact and lacks Google Play services. Firebase rejected the only push attempt with an invalid token. A phone push retest requires the Huawei signed in as Driver and the TECNO registered under the approved contact account.
+
+### 2026-11-24: latest APK installed fresh on Huawei
+- Installed the actual latest tested APK, output/DriveAlert-2026-11-24-one-way-trusted-contact-invitations.apk, on the newly connected HUAWEI JLN-LX1 (serial U4YYD22408513458, Android API31) at22:01 Manila. Its SHA-256 BFA98017341F3F5B3D7F3889206C5A32AF0AF2A1ABE03F99248A25D24B5874AC matches both the current app-debug.apk and installed Huawei base.apk. User explicitly requested clearing data: targeted Huawei-only adb install -r and pm clear com.lhordkent.drivealert both returned Success. App-private directory was empty before first launch; MainActivity then opened, process23596 ran, and its crash buffer was empty. No account created or monitoring started. TECNO LE6h was connected simultaneously but was not installed to, cleared or otherwise changed. No source changes, new build/tests, cloud changes, commit or push in this delivery.
+
+### 2026-11-24 — One-way Trusted Contact invitations
+- Released the scoped portal bundle and invitation rules to Firebase production at 18:43 Manila. Live Hosting version `4ad407e440abc8e3` serves the four tested assets byte for byte. The active Firestore rules match the emulator-tested source. A signed-out browser loaded both the home and former invitation URLs and reached sign-in. Production verification was read-only.
+- Installed the emulator-tested APK on the TECNO LE6h at 18:39 Manila with an in-place update. Verified the installed hash and preserved app UID, original installation date, Room database file, and preferences directory.
+- Hard emulator retest used the exact candidate APK. All 11 selected Android instrumentation checks, 35 Firebase emulator tests, and two Android-to-browser checks passed. Twelve duplicate-send and accept-versus-cancel trials kept one valid outcome each. Switching off both Android networks left a legacy request intact, and re-inviting after reconnection succeeded. The retest covered the Stage 3 sharing cutoff and separate camera-driver access.
+- One earlier mixed run saved the invitation on the server but timed out waiting for the Driver’s pending list. The rerun passed after the test fixture confirmed both accounts were online before timing the lists. Application code and the candidate APK were unchanged during the retest.
+- In the local candidate, the Driver sends an invitation using the Trusted Contact’s code. The contact accepts or declines on Android or the web. The Driver can cancel a pending invitation, and either side can disconnect an approved relationship.
+- Existing approvals keep their original dates. A fresh Driver invitation can replace an old pending request sent by the contact. Additional-driver camera invitations still use their separate workflow and codes.
+- All 343 Android unit tests, 35 Firebase emulator tests, 67 workspace web unit and component tests, and 13 standard browser tests passed. Two Android instrumentation tests and two cross-platform browser tests passed. The web accepted the fresh invite sent from Android after the contact declined the previous request on Android.
+- The APK is `output/DriveAlert-2026-11-24-one-way-trusted-contact-invitations.apk`. The published web bundle at `output/DriveAlert-2026-11-24-one-way-trusted-contact-web` was built from the committed web baseline plus the invitation change. All 63 unit and component tests and four connection browser tests passed on that baseline.
+
+### 2026-11-24 — Logout progress and monitoring notifications
+- Confirming logout shows a blocking **Logging out…** spinner while camera and account cleanup finishes. On the TECNO phone, a Home tap and Back did not interrupt the flow. The welcome screen appeared automatically and the existing account was signed back in.
+- The Android monitoring notification shows **Paused** while reconnecting or waiting for fresh camera readings. It shows **Active** when monitoring can assess the driver. Four focused monitoring-policy unit tests passed, and the APK built successfully. The notification fix was not retested in a live camera outage.
+- Installed the update as `output/DriveAlert-2026-11-24-logout-and-monitoring-status.apk` with app identity and first-install time preserved. The installed SHA-256 is `dcfc4c10155a914bee3306b445a29bde885f6daa95aac053c7b03d600f708f3c`.
+
+### 2026-11-24: latest combined APK built and installed
+- Built from the latest C:/DriveAlert working tree, combining lighting/calibration grace/view memory, mandatory exactly11-digit signup with any prefix, and the November24 hotspot-popup removal. All341 unit tests pass (0 failures/errors/skips), APK build and Android-test compilation pass. Inspected the packaged APK: phone-required error and ^[0-9]{11}$ present, lighting15/35 and2s confirmation present, automatic hotspot popup absent, saved-network action retained. Installed output/DriveAlert-2026-11-24-latest-combined.apk on TECNO LE6h with adb install -r (Success), no uninstall/data reset. Installed SHA-256 DE6EEA35B5890823BE5BB8985F6ED90C4A62731A84B9BA17B727D7BC31DED1D4 matches the candidate; UID10545 and firstInstallTime2026-11-12 21:41:49 unchanged, lastUpdateTime2026-11-24 16:00:14. MainActivity launched and app process verified. No account creation, monitoring manually started, camera accuracy/sign-up UI retest, firmware flash, web deployment, commit or push in this delivery. Private build/installation proof and source fingerprints are in ignored tmp/latest-combined-verification-2026-11-24.json.
+- Updated shared project/cloud/detection/camera/functions/continuation/timeline notes. The earlier focused hotspot APK is superseded; required-number signup is now installed on Android. Website deployment remains pending.
+
+### 2026-11-24: reconnecting during active monitoring
+- On the TECNO phone with a driver in view, turning off Bluetooth alone kept fresh driver tracking and the monitoring service active.
+- With the hotspot off for about 15 seconds, fresh camera readings stopped whether Bluetooth was on or off. After restoring the hotspot, fresh locked tracking and active assessment returned automatically in the same session for both outage cases. Bluetooth remained off during the second recovery.
+- The Android notification said “Monitoring is active; reconnecting to the camera” while fresh camera readings were unavailable. A separate monitoring session was started for the hotspot checks after the Bluetooth-only check. Stopped monitoring after the test and left the hotspot on and Bluetooth off.
+
+### 2026-11-24: misleading hotspot prompt fixed and retested
+- Removed the automatic hotspot popup from Android Bluetooth setup. Setup still explains how to enter Wi-Fi details when needed.
+- Built the Android update from the installed November 16 app baseline plus this one fix. Installed it on the TECNO phone as an update and verified its hash, app identity, original install time, and existing sign-in.
+- Retested with Android reporting the hotspot on throughout setup. The saved-network button was directly available after Bluetooth connected, the popup stayed absent, and the live connection returned. The retest covered only this fault.
+
+### 2026-11-24: real camera connection test
+- Tested the installed Android app on the TECNO phone with the ESP32 camera. Video continued with phone Bluetooth off after Wi-Fi setup. A roughly 16-second hotspot outage interrupted the feed, which returned automatically after the hotspot was restored.
+- After 107 seconds without the hotspot, turning it back on alone did not restore the feed. The camera appeared in Bluetooth setup and reconnected using its saved network without a power cycle or re-entering Wi-Fi details.
+- The app prompted to turn on the hotspot even though Android confirmed it was on. Dismissing the prompt allowed the saved-network connection. The app was left connected over the hotspot with Bluetooth off. This test covered connectivity only.
+
+### 2026-11-24: password reset minimum
+- Firebase Authentication now requires at least 8 characters when setting a password, matching Android and web sign-up. Forced upgrades at sign-in are off.
+- Verified the live Firebase policy. The emailed reset flow has yet to be tested with a test account.
+
+### 2026-11-17: required sign-up phone number, any11 digits
+- New account creation now requires exactly11 ASCII digits with any prefix (^[0-9]{11}$), after trimming surrounding whitespace. User explicitly removed the earlier09-prefix requirement. Android AuthValidation/CreateAccountScreen and AuthViewModel guard reject blank or malformed numbers before Firebase account creation. Web registration form/schema and authRepository.register use the same required rule via registrationPhoneSchema. Existing form fields only; no popup/new screen. Profile editing, peer contact display, Firestore rules and existing account data were not changed.
+- Fresh341 Android unit tests pass (0 failures/errors/skips), assembleDebug and compileDebugAndroidTestSources succeed. Web check passes typecheck, lint, all78 unit/component tests and production build. Regression coverage includes blank/10/12-digit/nondigit values, valid non09 prefixes, form submission blocking, direct auth guard and trimmed pending-profile persistence without password storage. Updated native UI and browser emulator fixtures; instrumentation/browser end-to-end tests were not run.
+- Candidate output/DriveAlert-2026-11-17-required-phone.apk built, not installed; website production bundle built, not deployed. Phone still has2026-11-16 view-memory/calibration-grace APK. No new commit/push or live account creation. Firebase deployment requires the existing ask-first project rule. Shared Claude project/cloud/functions/continuation/timeline notes updated.
+
+### 2026-11-16: plain-language PDF reference guides
+- Created matching monitoring (3 pages) and full tech-stack (4 pages) PDFs in `output/pdf/`. Covered thresholds, timing, stages, visibility, limitations, technologies and their roles. Monitoring includes current15/35 lighting thresholds,2s poor confirmation +3s lighting-warning qualification and2s calibration missing-lighting grace.
+- Rendered and visually checked every page; verified page counts, readable text and content bounds. This was document work only: no monitoring behavior changed or new app/hardware tests performed.
 
 ### 2026-11-16: authorized main checkpoint
 - User authorized committing and pushing all pending source, tests, tools and documentation to main. This checkpoint includes lighting tolerance, existing face-unavailable attribution, bounded calibration lighting grace and per-account Driver/Trusted Contact view memory.
@@ -222,6 +444,112 @@ Note: Steam uses port 8080 on this PC, so the local database tests were run on p
 ## Technical details
 
 Scope: Firestore rules, notification-worker (Cloudflare), web portal, Android app (auth, sync, device access, monitoring service), ESP32 firmware authorization and HTTP layer. Every finding below was traced through the code. When the audit was first written, nothing had been modified; fixes since then are listed under **Current status** above.
+
+## Audit fixes 1–4 and regression retest — 2026-12-01
+
+The fix branch starts at the published `25471ebc` checkpoint. Audit issue 5 remains deferred. The retest uses local Firebase emulators, a local Cloudflare D1 database, Android API 35, throwaway browser accounts, and simulated push and payment services.
+
+| Audit issue | Fix and expected behavior |
+|---|---|
+| 1. Duplicate Stage 3 push submissions | A database claim gives one Worker request up to 30 seconds to send to each installation. The push attempt has a ten-second timeout. If the result is uncertain, the retry carries the same delivery ID. Updated Android remembers posted IDs so dismissing a card or restarting the receiving service does not cause the same warning to reappear. |
+| 2. Reapproval can break a pending alert | Each retry filters records by the current approval date. The Worker closes a delivery with no eligible records and filters mixed batches before formatting and sending them. |
+| 3. Cross-browser signup loses details | Web signup stores a private Firestore draft before sending verification. Either client can consume it in the same transaction that creates the verified profile and connection code. Older clients cannot create an incomplete profile over an existing draft. Existing users can still use Edit Profile. |
+| 4. Delayed alerts show the wrong local time | Delayed summaries show and label Manila time for everyone. The formatter shows both dates for a range spanning midnight in Manila. |
+
+### Checks that passed
+
+| Component | Result |
+|---|---|
+| Android | Debug and instrumentation APKs built. All 361 unit checks passed. Lint reported 0 errors and 84 warnings. The main emulator run passed 105 checks and skipped two hardware-only checks. Both registration cases and all 10 Android integration cases passed. Those cases included finishing a real website signup on Android, suppressing a replay after dismissing the warning and recreating the receiving service, posting a new warning, and sharing alerts after an offline queue resumes. |
+| Web | Production build, type check, lint, 74 unit and component checks, all 21 standard browser checks, and five Android integration browser cases passed. Chrome-to-Brave sign-in preserved the full name, suffix, and phone. Two simultaneous first sign-ins created one profile and connection code. Android-uploaded alerts and invitations appeared on the web. |
+| Firebase | All 38 rules checks passed. The new tests verified that unrelated or unverified accounts cannot read a signup draft, and an older client cannot create an incomplete profile while the draft exists. |
+| Worker, D1 and checkout | Type checking and all 56 tests passed, including simulated Maya checkout. All four D1 migrations applied locally. A separate HTTP check against local D1 submitted one push during overlapping retries, closed the old delivery after reapproval, sent a newer eligible alert, and produced the expected Manila time. |
+| Detection prototype, LED MVP and firmware | 105 Python tests, 6 LED MVP unit tests, and all three firmware logic tests passed. The LED MVP Android app and both ESP32 sketches built. |
+
+The audit tests now use the current Invite button and Connected Drivers heading. The calibration, Wi-Fi keyboard, and Worker contact-details checks also use current behavior. An early web run reloaded before the emulator had generated a verification email, and the first Firebase run had a test cleanup error. The completed runs passed after fixing those test steps. Notification and payment integrations used simulated providers.
+
+### Live rollout and device verification
+
+- Applied D1 migration `0004_notification_delivery_leases.sql`. Verified Worker version `87b9f501-6b47-4159-abb2-cd914a1de229` handles all traffic, the configured service bindings are present, and signed-out calls to five protected endpoints are rejected.
+- Published Firestore ruleset `fbc7f8cb-dc69-40ba-939a-7ecd3dac18eb` and verified the live rules match the project. The three existing indexes already matched. Published the website and verified the live registration and admin routes and both main assets against the production build.
+- Installed `output/DriveAlert-2026-12-01-software-audit-fixes.apk` in place on the TECNO at 8:37 PM Manila. Verified the installed APK hash, original app identity and installation date, unchanged local database and preferences file IDs, and the existing signed-in session.
+- Locally simulated push submission and Android notification posting cannot confirm live FCM delivery. Real email delivery, hosted Maya card submission, physical Bluetooth and camera use, and audible device output still need their own checks.
+
+## Release acceptance retest — 2026-12-01
+
+Used the Android APK installed on the TECNO, two Android emulator instances, local Firebase Auth and Firestore, and a local D1 database. All modified test records stayed in the isolated environment.
+
+- **Maya Sandbox.** All seven Android checkout screen checks passed on the rerun, including the ₱500 confirmation, checkout recovery, and confirmed-payment UI. All 15 focused Worker payment checks passed, including background activation and exactly one receipt in Firestore Emulator. The suite supplied simulated responses. The public Maya checkout demo stayed on its cart, and this retest did not submit a new hosted card payment. The separate November 29 [verification](output/sandbox-checkout-verification/TEST_RESULTS.md) records an actual hosted Maya Sandbox payment with isolated DriveAlert data.
+- **Stage 3 notifications.** The local push provider recorded one request when overlapping retries targeted the same contact. The Worker skipped a stale alert after reapproval, sent a newer alert, and formatted delayed time in Manila. Android posted an urgent notification for the correct account, ignored the wrong account, suppressed a replay after dismissal and service restart, and posted a new alert. This check used a local test payload. Delivery over Google's FCM network remains unverified.
+- **Android integration.** Eight of ten tests passed in the broader run. A legacy-invitation retry could not read a document from Firestore Emulator, and a separate case timed out waiting for the acceptance to appear in both app views. Both cases passed on a focused rerun with the same build and Firebase emulators.
+- **Web and deployment.** All 74 web unit and component tests and 20 browser tests passed. The legacy password-reset case failed once in the suite and twice on immediate rerun. After logout the reset screen reported “Enter a valid email address” for the seeded address. Separate browser checks that waited for the reset page succeeded with both typed and filled email input. Firebase Auth Emulator generated a reset code, rejected the old password, and accepted its replacement. Live inbox delivery was not tested. All 56 Worker and 38 Firestore rules checks passed. Live registration and admin routes and the published web assets were reachable, and signed-out protected Worker requests returned `401`.
+- **TECNO.** The signed-in additional driver could see the existing active shared device. Its primary-driver-only checkout was tested on the Android emulator with fixtures.
+
+## Software hard test without IoT — 2026-12-01
+
+Tested the current working copy of `codex/maya-sandbox-checkout`, including local changes. Used Android API 35, local Firebase Auth and Firestore, local Cloudflare D1, and throwaway accounts. Push and payment tests used simulated provider responses.
+
+### Confirmed product defects
+
+| Finding | What happened |
+|---|---|
+| Stage 3 retries can send duplicates | The push provider returned HTTP 503 once. Two overlapping retries both returned HTTP 200 and submitted the same notification to the same installation twice. A sequential repeat submitted it once in total. [Worker delivery loop](notification-worker/src/index.ts#L125) |
+| A pending Stage 3 alert can fail after a contact is removed and approved again | The new approval date made the old record ineligible, but its pending delivery remained. Two retries returned HTTP 503 because the formatter tried to read an empty list. The next group with an eligible record delivered successfully. [Record filtering](notification-worker/src/index.ts#L137), [formatter](notification-worker/src/fcm.ts#L23) |
+| Web signup loses profile details when verification and first sign-in move to another browser | Signed up in Chrome with first, middle and last names, a suffix and a phone number. First sign-in from Brave put the suffix in Last name, combined the other names in First name and left Middle name, Suffix and Phone blank. Returning to Chrome kept the incomplete profile. [Registration fallback](drivealert-web/src/repositories/authRepository.ts#L30) |
+| Delayed push summaries show unlabeled UTC | An alert at 10:00 AM Manila appeared as 2:00 AM with no timezone label. [Push formatter](notification-worker/src/fcm.ts#L14) |
+| Malformed notification calls return a server error | Invalid JSON on device registration and a JSON `null` dispatch both returned HTTP 503 with internal parser or runtime text. [Request parsing](notification-worker/src/index.ts#L23), [Worker error response](notification-worker/src/index.ts#L201) |
+
+### Test results
+
+| Area | Result |
+|---|---|
+| Android build, detection and storage | App and test APKs built. All 361 unit tests passed. They exercised calibration, eye closure, yawning, head nodding, lighting, warning timing, stream parsing, connection recovery, history and sync. Lint reported 0 errors and 84 warnings. |
+| Android emulator | 116 distinct checks passed across the original runs and focused reruns. The screen and storage run had 103 passes, 2 failures and 2 hardware-only skips. Registration and profile edits passed separately. All 10 Android integration scenarios passed across runs, including email lookup and sending, relationship changes, real Room-to-Firestore uploads, automatic resumption after losing connectivity, and local Android notification posting. |
+| Web portal | All 73 unit and component checks, 20 standard browser checks and four Android-to-web checks passed across runs. Coverage included authentication, invites, read-only shared history, retention, account settings, appearance, admin access, payment return links and automated accessibility checks. Type checking, lint and the production build passed. Vite flagged the 1.16 MB JavaScript bundle, about 316 kB compressed. |
+| Firebase | All 37 local Auth and Firestore checks passed. They covered verification, role and account boundaries, relationship transitions and revocation, Stage 3 record access and additional-driver access. |
+| Worker, D1 and Maya checkout | Type checking, all three local D1 migrations and local Worker startup passed. The unmodified suite passed 44 of 45 tests. The remaining test passed in a temporary copy updated to expect the primary driver's email for an active additional driver and no details after removal. Checkout tests exercised lost responses, duplicate confirmations, access activation and one receipt using a simulated payment provider. |
+| Desktop detection prototype and LED MVP | All 105 Python prototype checks and all 6 Android LED MVP unit tests passed. The LED MVP Android app and its ESP32 sketch both built. |
+| Camera firmware software | The ESP32-CAM build passed at 59% of program storage and 27% of memory for global variables. All three PC tests passed using hardware stubs for warning output, authorization and session expiry. |
+
+### Test harness findings and limits
+
+- The Android calibration test expected old instructions, and the keyboard test always tried to dismiss a hotspot dialog that only appears when the phone confirms its hotspot is off. Four invitation tests still looked for the old Invite button label. The six cases passed with temporary updates to those tests.
+- The four Android-to-web tests looked for the removed Approved badge. A temporary copy verified the current Connected Drivers screen, two Android-uploaded alerts and web acceptance of a fresh invitation from Android.
+- The isolated Android network originally lacked the validation signal that WorkManager requires. Local validation allowed the offline queue and notification tests to pass. One immediate follow-up reported an existing connection during fixture setup. That scenario passed when run on its own with a fresh fixture. One web history test initially timed out at sign-in and passed on its own.
+- Live camera frames, real Bluetooth pairing, speaker output and physical LED response require hardware. Live FCM delivery, real email delivery, Maya-hosted card submission and production behavior were outside this run.
+
+## Software hard test without IoT — 2026-11-30
+
+Tested the current working copy of `codex/maya-sandbox-checkout`, including local changes. Used an Android API 35 emulator, local Firebase, synthetic accounts, and simulated push and payment providers.
+
+### Product issues reproduced
+
+| Finding | What happened |
+|---|---|
+| Duplicate Stage 3 push submissions | After the simulated push provider returned HTTP 503, two simultaneous retries of the same alert both got HTTP 200 and both submitted the alert for the same contact. Sending the same request again after delivery produced one submission in total. Overlapping requests can both read the delivery as pending before either marks it sent. [Worker delivery loop](notification-worker/src/index.ts#L125) |
+| Contact sign-up details lost across browsers | Signed up in Chrome with first, middle, and last names, a suffix and the required phone number, then verified and first signed in through Brave. The account opened, but the saved profile put the suffix in Last name, combined the rest of the name in First name, and omitted the structured middle name, suffix and phone. Returning to Chrome left the incomplete profile in place. [Registration fallback](drivealert-web/src/repositories/authRepository.ts#L30) |
+| Delayed push summaries show unlabeled UTC | A sample event shown as 10:00 AM in Manila appeared as 2:00 AM in the notification text, with no timezone label. [Push formatter](notification-worker/src/fcm.ts#L11) |
+| Malformed notification API inputs are reported as server outages | Invalid JSON on device registration and a JSON `null` dispatch body each returned HTTP 503 with the underlying error text. An invalid request should return a stable client error. [Request parsing](notification-worker/src/index.ts#L25), [Worker error handler](notification-worker/src/index.ts#L198) |
+
+The current approval cutoff also withheld a Stage 3 notification from a contact approved after the record's qualifying period started. The automated sharing policy consistently uses the period start. For a transition, that can be the start of Stage 2, even when the contact was approved before Stage 3 itself. [Timing audit](TIMING_AUDIT.md#8-timing-issues-the-code-exposes), [Firestore sharing rule](firestore.rules#L171)
+
+### Test results
+
+| Area | Result |
+|---|---|
+| Android build, logic and storage | Debug app and test APKs built. All 363 unit tests passed on a fresh rerun, covering detector logic, calibration, warning stages, connection recovery, alert output, history and sync. Android lint reported 0 errors and 84 warnings. |
+| Android screens and backend | 116 distinct emulator checks passed across the original run and focused reruns. The original screen and storage run had 103 passes, two UI assertion failures and two hardware-only skips. Registration passed separately. Six of ten integration cases passed as written. The four invitation cases and two UI cases passed after updating temporary tests to use the current Invite button, calibration wording and conditional hotspot dialog. |
+| Web portal | All 73 unit and component tests, 20 standard browser tests and four Android-to-web browser checks passed. The four cross-platform tests passed with a temporary change from the removed Approved badge to the current Connected Drivers screen. They verified a relationship, two actual Android-uploaded alerts, and a web acceptance of an invitation resent from Android. ESLint, type checking and the production build passed. The production bundle reported a 1.16 MB main chunk before compression. |
+| Firebase | All 37 local Auth and Firestore tests passed, including unverified access, cross-account restrictions, invitation transitions, alert access and additional-driver rules. |
+| Worker, D1 and checkout | Type checking and all 44 tests passed with the Firebase emulators. All three D1 migrations applied locally. An extra HTTP check with simulated Maya confirmed checkout reuse, order-access restrictions, access withheld until confirmation, and one ₱500 admin receipt after a repeated webhook. An extra push check confirmed recipient scoping and recorded the overlapping retry failure above. |
+| Other software | All 105 desktop detection-prototype tests passed without a webcam. The separate LED MVP built and passed all 6 unit tests. All three native firmware tests passed on the PC using hardware stubs for warning output, session expiry and device authorization. |
+
+### Remaining verification
+
+- The camera video stream, sensor conditions, Bluetooth pairing with an actual board and physical speaker output require the IoT equipment.
+- Push submission and Android notification posting used synthetic inputs. The Maya HTTP checkout used a simulated provider response. Live FCM delivery, live Maya card submission and production deployment parity were outside this local run.
+- The initial Android emulator startup and a few timing-sensitive tests failed under concurrent load. The Android, web and Worker unit suites passed on rerun. A saved airplane-mode setting blocked the first Android registration run. Registration passed after restoring emulator connectivity.
+- The temporary UI assertion changes were used only for this run. The versioned [Android invitation tests](app/src/androidTest/java/com/lhordkent/drivealert/postauth/SoftwareIntegrationAuditTest.kt#L427), [calibration test](app/src/androidTest/java/com/lhordkent/drivealert/monitoring/CalibrationInstructionsScreenTest.kt#L49), [keyboard test](app/src/androidTest/java/com/lhordkent/drivealert/postauth/DeviceConnectionKeyboardTest.kt#L65) and [Android-to-web tests](drivealert-web/e2e/software-integration-audit.spec.ts#L31) still contain their original assertions.
 
 ## Summary
 

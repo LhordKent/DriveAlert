@@ -25,6 +25,7 @@ export const userProfileSchema = z.object({
   firstName: optionalText,
   middleName: z.string().nullable().optional(),
   lastName: optionalText,
+  suffix: z.string().optional(),
   email: optionalText,
   phoneNumber: z.string().nullable().optional(),
   userRole: userRoleSchema.nullable().optional(),
@@ -35,15 +36,6 @@ export const userProfileSchema = z.object({
 })
 
 export type UserProfile = z.infer<typeof userProfileSchema>
-
-export const connectionCodeMappingSchema = z.object({
-  ownerUserId: z.string().min(1),
-  displayName: z.string(),
-  createdAt: timestampSchema.nullable().optional(),
-  active: z.boolean(),
-})
-
-export type ConnectionCodeMapping = z.infer<typeof connectionCodeMappingSchema>
 
 export const trustedContactConnectionSchema = z.object({
   connectionId: z.string().min(1),
@@ -82,13 +74,6 @@ export const stageSyncRecordSchema = z.object({
 
 export type StageSyncRecord = Omit<z.infer<typeof stageSyncRecordSchema>, 'recordType'> & {
   recordType: StageSyncRecordType
-}
-
-export type RequestDirection = 'INCOMING' | 'OUTGOING'
-
-export interface ConnectionRequestView {
-  connection: TrustedContactConnection
-  direction: RequestDirection
 }
 
 export interface DriverRecordState {
@@ -135,8 +120,12 @@ export function parseStageSyncRecord(data: unknown, documentId: string): StageSy
   return { ...parsed, recordType: normalizeRecordType(parsed.recordType) }
 }
 
-export function fullName(profile: Pick<UserProfile, 'firstName' | 'middleName' | 'lastName'>): string {
-  return [profile.firstName, profile.middleName, profile.lastName].filter(Boolean).join(' ').trim()
+export function fullName(profile: Pick<UserProfile, 'firstName' | 'middleName' | 'lastName' | 'suffix'>): string {
+  return [profile.firstName, profile.middleName, profile.lastName, profile.suffix?.trim()].filter(Boolean).join(' ').trim()
+}
+
+export function removeNameNumbers(value: string): string {
+  return value.replace(/\p{N}/gu, '')
 }
 
 export function trustedRoleAllowed(role: UserRole | null | undefined): boolean {
