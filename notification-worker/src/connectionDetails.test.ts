@@ -24,6 +24,18 @@ function request(ids: string[], origin?: string) {
   })
 }
 
+function deviceAccessRequest(accessIds: string[]) {
+  return new Request('https://worker.example' + DEVICE_DRIVER_DETAILS_PATH, {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ accessIds }),
+  })
+}
+
+function document(path: string, fields: Record<string, string>) {
+  return { readTime, found: {
+    name: `${root}/${path}`, fields: Object.fromEntries(Object.entries(fields).map(([key, text]) => [key, string(text)])),
+  } }
+}
+
 it('returns only approved peer contact fields in either direction, including older profile values', async () => {
   const read = vi.fn<NonNullable<Parameters<typeof connectionDetailsRequest>[3]>>(async (paths) => {
     if (paths[0].startsWith('trustedContactConnections/')) return [
@@ -66,9 +78,6 @@ it('rejects missing authentication, invalid IDs, and unapproved browser origins 
 it('returns only saved numbers for current memberships of the signed-in primary driver', async () => {
   const owned = 'AABBCCDDEEFF'
   const other = '112233445566'
-  const document = (path: string, fields: Record<string, string>) => ({ readTime, found: {
-    name: `${root}/${path}`, fields: Object.fromEntries(Object.entries(fields).map(([key, text]) => [key, string(text)])),
-  } })
   const access = (deviceId: string, peer: string, status: string, ownerUserId = 'viewer', driverUserId = peer) =>
     document(`deviceDriverAccess/${deviceId}__${peer}`, { deviceId, ownerUserId, driverUserId, status })
   const read = vi.fn<NonNullable<Parameters<typeof connectionDetailsRequest>[3]>>(async (paths) => {
@@ -88,9 +97,8 @@ it('returns only saved numbers for current memberships of the signed-in primary 
     ...['current', 'pending', 'removed', 'left', 'cancelled', 'declined', 'mismatch', 'wrong-owner'].map((peer) => `${owned}__${peer}`),
     `${other}__stranger`,
   ]
-  const lookup = (ids: string[], uid: string) => connectionDetailsRequest(new Request('https://worker.example' + DEVICE_DRIVER_DETAILS_PATH, {
-    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ accessIds: ids }),
-  }), environment, async () => ({ uid }), read)
+  const lookup = (ids: string[], uid: string) =>
+    connectionDetailsRequest(deviceAccessRequest(ids), environment, async () => ({ uid }), read)
 
   const response = await lookup(accessIds, 'viewer')
   expect(response.status).toBe(200)
@@ -101,9 +109,35 @@ it('returns only saved numbers for current memberships of the signed-in primary 
   ] })
   expect(read).toHaveBeenNthCalledWith(2, ['users/current', 'users/pending'], ['phoneNumber'], readTime)
   read.mockClear()
-  expect(await (await lookup(accessIds, 'current')).json()).toEqual({ details: [] })
+  expect(await (await lookup(accessIds, 'unrelated')).json()).toEqual({ details: [] })
   expect(read).toHaveBeenCalledTimes(1)
   read.mockClear()
   expect((await lookup(['users/stranger'], 'viewer')).status).toBe(400)
   expect(read).not.toHaveBeenCalled()
+})
+
+it('returns the primary driver email only for active access belonging to the signed-in additional driver', async () => {
+  const cases = [
+    { id: '000000000001', status: 'ACTIVE', owner: 'primary', driver: 'viewer' },
+    { id: '000000000002', status: 'PENDING', owner: 'pending-owner', driver: 'viewer' },
+    { id: '000000000003', status: 'REMOVED', owner: 'removed-owner', driver: 'viewer' },
+    { id: '000000000004', status: 'LEFT', owner: 'previous-owner', driver: 'viewer' },
+    { id: '000000000005', status: 'ACTIVE', owner: 'wrong-owner', driver: 'viewer' },
+    { id: '000000000006', status: 'ACTIVE', owner: 'other-owner', driver: 'different-driver' },
+  ]
+  const read = vi.fn<NonNullable<Parameters<typeof connectionDetailsRequest>[3]>>(async (paths) => {
+    if (paths[0].startsWith('deviceOwnership/')) return cases.flatMap(({ id, status, owner, driver }) => [
+      document(`deviceOwnership/${id}`, { deviceId: id, ownerUserId: id === '000000000005' ? 'actual-owner' : owner }),
+      document(`deviceDriverAccess/${id}__${driver}`, { deviceId: id, ownerUserId: owner, driverUserId: driver, status }),
+    ])
+    return [document('users/primary', { email: 'primary@example.test', phoneNumber: '09123456789' })]
+  })
+  const request = deviceAccessRequest(cases.map(({ id, driver }) => `${id}__${driver}`))
+  const response = await connectionDetailsRequest(request, environment, async () => ({ uid: 'viewer' }), read)
+  expect(response.status).toBe(200)
+  expect(read).toHaveBeenCalledTimes(2)
+  expect(read).toHaveBeenNthCalledWith(2, ['users/primary'], ['email'], readTime)
+  expect(await response.json()).toEqual({ details: [
+    { accessId: '000000000001__viewer', primaryDriverEmail: 'primary@example.test' },
+  ] })
 })

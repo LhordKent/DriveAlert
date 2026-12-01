@@ -40,30 +40,43 @@ async function approvedDetails(uid: string, ids: string[], read: ReadDocuments) 
   }))
 }
 
-async function managedDriverDetails(uid: string, ids: string[], read: ReadDocuments) {
+async function deviceDriverDetails(uid: string, ids: string[], read: ReadDocuments) {
   const deviceIds = [...new Set(ids.map((id) => id.slice(0, 12)))]
   const relationships = await read(
     [...deviceIds.map((id) => 'deviceOwnership/' + id), ...ids.map((id) => 'deviceDriverAccess/' + id)],
     ['deviceId', 'ownerUserId', 'driverUserId', 'status'],
   )
-  const owned = new Set<string>()
+  const owners = new Map<string, string>()
   const access = new Map<string, Document>()
   for (const { found } of relationships) {
-    if (!found || value(found, 'ownerUserId') !== uid) continue
+    if (!found) continue
     const [collection, id] = found.name.split('/').slice(-2)
-    if (collection === 'deviceOwnership' && deviceIds.includes(id) && value(found, 'deviceId') === id) owned.add(id)
+    if (collection === 'deviceOwnership' && deviceIds.includes(id) && value(found, 'deviceId') === id) {
+      owners.set(id, value(found, 'ownerUserId'))
+    }
     if (collection === 'deviceDriverAccess' && ids.includes(id)) access.set(id, found)
   }
-  const authorized = ids.flatMap((id) => {
+  const managed: { id: string; peer: string }[] = []
+  const shared: { id: string; peer: string }[] = []
+  for (const id of ids) {
     const deviceId = id.slice(0, 12)
-    const peer = id.slice(14)
+    const driver = id.slice(14)
+    const owner = owners.get(deviceId)
     const membership = access.get(id)
-    if (!owned.has(deviceId) || peer === uid || value(membership, 'deviceId') !== deviceId ||
-        value(membership, 'driverUserId') !== peer || !['PENDING', 'ACTIVE'].includes(value(membership, 'status'))) return []
-    return [{ id, peer }]
-  })
-  const byUid = await profilesAt(authorized, relationships, ['phoneNumber'], read)
-  return authorized.map(({ id, peer }) => ({ accessId: id, phoneNumber: value(byUid.get(peer), 'phoneNumber') || null }))
+    if (!owner || !USER_ID.test(owner) || owner === driver || value(membership, 'deviceId') !== deviceId ||
+        value(membership, 'ownerUserId') !== owner || value(membership, 'driverUserId') !== driver) continue
+    const status = value(membership, 'status')
+    if (uid === owner && ['PENDING', 'ACTIVE'].includes(status)) managed.push({ id, peer: driver })
+    if (uid === driver && status === 'ACTIVE') shared.push({ id, peer: owner })
+  }
+  const [drivers, primaryDrivers] = await Promise.all([
+    profilesAt(managed, relationships, ['phoneNumber'], read),
+    profilesAt(shared, relationships, ['email'], read),
+  ])
+  return [
+    ...managed.map(({ id, peer }) => ({ accessId: id, phoneNumber: value(drivers.get(peer), 'phoneNumber') || null })),
+    ...shared.map(({ id, peer }) => ({ accessId: id, primaryDriverEmail: value(primaryDrivers.get(peer), 'email') || null })),
+  ]
 }
 
 async function profilesAt(authorized: { peer: string }[], relationships: BatchRow[], fields: string[], read: ReadDocuments) {
@@ -126,7 +139,7 @@ export async function connectionDetailsRequest(
     return json(400, { status: 'INVALID_REQUEST' })
   }
   try {
-    const loadDetails = deviceDrivers ? managedDriverDetails : approvedDetails
+    const loadDetails = deviceDrivers ? deviceDriverDetails : approvedDetails
     return json(200, { details: await loadDetails(uid, [...new Set<string>(ids)], read) })
   } catch {
     return json(503, { status: 'CONTACT_DETAILS_UNAVAILABLE' })

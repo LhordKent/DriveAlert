@@ -68,6 +68,11 @@ async function firebaseAccount(env: Env, filter: { email: string[] } | { localId
     ? account : null
 }
 
+export async function verifyCheckoutAccounts(env: Env, uids: string[]): Promise<boolean> {
+  const accounts = await Promise.all(uids.map((uid) => firebaseAccount(env, { localId: [uid] })))
+  return accounts.every((account, index) => account?.localId === uids[index])
+}
+
 async function emailFingerprint(email: string): Promise<string> {
   const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(email.toLowerCase()))
   return Array.from(new Uint8Array(hash), (byte) => byte.toString(16).padStart(2, '0')).join('')
@@ -180,7 +185,7 @@ async function sendInvitation(
   return response(503, { status: 'EMAIL_INVITE_UNAVAILABLE' })
 }
 
-async function deviceDriverLookup(
+export async function deviceDriverLookup(
   env: Env, owner: AuthenticatedUser, now: number, action: 'device-lookup' | 'device-resolve', body: LookupInput,
 ): Promise<Response> {
   const deviceId = body.deviceId

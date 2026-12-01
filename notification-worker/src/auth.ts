@@ -4,6 +4,7 @@ const encoder = new TextEncoder()
 type FirebaseJsonWebKey = JsonWebKey & { kid?: string }
 let firebaseKeys: { expiresAt: number; keys: FirebaseJsonWebKey[] } | undefined
 let googleAccessToken: { expiresAt: number; token: string } | undefined
+let paymentAccessToken: { expiresAt: number; token: string } | undefined
 let lookupAccessToken: { expiresAt: number; token: string } | undefined
 
 function base64UrlDecode(value: string): ArrayBuffer {
@@ -80,6 +81,15 @@ export async function emailLookupAccessToken(env: Env): Promise<string> {
       'https://www.googleapis.com/auth/identitytoolkit')
   }
   return lookupAccessToken.token
+}
+
+export async function checkoutAccessToken(env: Env): Promise<string> {
+  if (!env.FIREBASE_CHECKOUT_CLIENT_EMAIL || !env.FIREBASE_CHECKOUT_PRIVATE_KEY) throw new Error('CHECKOUT_WRITER_UNAVAILABLE')
+  if (!paymentAccessToken || paymentAccessToken.expiresAt <= Date.now() + 300_000) {
+    paymentAccessToken = await mintAccessToken(env.FIREBASE_CHECKOUT_CLIENT_EMAIL, env.FIREBASE_CHECKOUT_PRIVATE_KEY,
+      'https://www.googleapis.com/auth/datastore')
+  }
+  return paymentAccessToken.token
 }
 
 async function mintAccessToken(email: string, privateKey: string, scope: string) {

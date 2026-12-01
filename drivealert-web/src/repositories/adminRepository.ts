@@ -14,6 +14,18 @@ const deviceDetails = z.object({
   drivers: z.array(z.object({ name: z.string().min(1), status: z.enum(['ACTIVE', 'PENDING']) })),
 })
 
+const sandboxPayments = z.object({
+  payments: z.array(z.object({
+    reference: z.string().min(1),
+    driverName: z.string().min(1),
+    confirmedAtMs: z.number().int(),
+    amountCentavos: z.literal(50_000),
+    currency: z.literal('PHP'),
+    needsAttention: z.boolean(),
+  })),
+  nextPageToken: z.string().nullable(),
+})
+
 async function getAdminData<T>(user: User, path: string, schema: z.ZodType<T>, signal: AbortSignal): Promise<T> {
   const token = await user.getIdToken()
   const response = await fetch(new URL(path, notificationWorkerOrigin), {
@@ -35,6 +47,10 @@ export const adminRepository = {
   list(user: User, pageToken: string, signal: AbortSignal) {
     const query = pageToken ? `?pageToken=${encodeURIComponent(pageToken)}` : ''
     return getAdminData(user, '/v1/admin/devices' + query, devicesPage, signal)
+  },
+  payments(user: User, id: string, pageToken: string, signal: AbortSignal) {
+    const query = pageToken ? '?pageToken=' + encodeURIComponent(pageToken) : ''
+    return getAdminData(user, '/v1/admin/devices/' + encodeURIComponent(id) + '/sandbox-payments' + query, sandboxPayments, signal)
   },
   detail(user: User, id: string, signal: AbortSignal) {
     return getAdminData(user, '/v1/admin/devices/' + encodeURIComponent(id), deviceDetails, signal)

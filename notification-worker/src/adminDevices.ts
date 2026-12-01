@@ -100,6 +100,48 @@ async function deviceDetails(root: string, read: Read, id: string) {
   return { device: deviceSummary(device, names, members.find((member) => member.ownerLabel)?.ownerLabel), drivers }
 }
 
+const paymentCursor = /^(\d{1,15})\.([a-f0-9-]{36})$/
+const paymentPageSize = 20
+
+async function sandboxPayments(root: string, read: Read, id: string, token: string | null) {
+  const parent = root + '/deviceOwnership/' + id
+  const cursor = token ? paymentCursor.exec(token) : null
+  if (token && !cursor) throw new Error('INVALID_PAGE')
+  const response = await read(parent + ':runQuery', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ structuredQuery: {
+      from: [{ collectionId: 'sandboxPayments' }],
+      orderBy: ['confirmedAtMs', '__name__'].map((fieldPath) => ({ field: { fieldPath }, direction: 'DESCENDING' })),
+      select: { fields: ['reference', 'driverName', 'amountCentavos', 'currency', 'confirmedAtMs', 'needsAttention']
+        .map((fieldPath) => ({ fieldPath })) },
+      ...(cursor ? { startAt: { before: false, values: [
+        { integerValue: cursor[1] },
+        { referenceValue: parent.replace('https://firestore.googleapis.com/v1/', '') + '/sandboxPayments/' + cursor[2] },
+      ] } } : {}),
+      limit: paymentPageSize + 1,
+    } }),
+  })
+  if (!response.ok) throw new Error('FIRESTORE_READ_FAILED')
+  const rows = await response.json<Array<{ document?: FirestoreDocument }>>()
+  const payments = rows.flatMap(({ document }) => {
+    const fields = document?.fields
+    const reference = text(fields?.reference)
+    const driverName = text(fields?.driverName)
+    const confirmedAtMs = Number(fields?.confirmedAtMs?.integerValue)
+    const amountCentavos = Number(fields?.amountCentavos?.integerValue)
+    if (!reference || document?.name.split('/').at(-1) !== reference || !driverName || !Number.isFinite(confirmedAtMs) ||
+      amountCentavos !== 50_000 || text(fields?.currency) !== 'PHP' ||
+      typeof fields?.needsAttention?.booleanValue !== 'boolean') return []
+    return [{ reference, driverName, confirmedAtMs, amountCentavos, currency: 'PHP', needsAttention: fields.needsAttention.booleanValue }]
+  })
+  const lastShown = payments[paymentPageSize - 1]
+  return {
+    payments: payments.slice(0, paymentPageSize),
+    nextPageToken: lastShown && payments.length > paymentPageSize ? lastShown.confirmedAtMs + '.' + lastShown.reference : null,
+  }
+}
+
 export async function adminDevicesRequest(
   request: Request,
   env: Env,
@@ -126,7 +168,10 @@ export async function adminDevicesRequest(
   }
 
   const url = new URL(request.url)
-  const id = url.pathname === ADMIN_DEVICES_PATH ? null : url.pathname.slice(ADMIN_DEVICES_PATH.length + 1)
+  const parts = url.pathname === ADMIN_DEVICES_PATH ? [] : url.pathname.slice(ADMIN_DEVICES_PATH.length + 1).split('/')
+  const id = parts[0] ?? null
+  const paymentHistory = parts[1] === 'sandbox-payments'
+  if (parts.length > 2 || (parts.length === 2 && !paymentHistory)) return json(400, { status: 'INVALID_REQUEST' })
   const pageToken = url.searchParams.get('pageToken')
   if ((id !== null && !DEVICE_ID.test(id)) || (pageToken && pageToken.length > 2048)) {
     return json(400, { status: 'INVALID_REQUEST' })
@@ -134,6 +179,12 @@ export async function adminDevicesRequest(
   const root = `https://firestore.googleapis.com/v1/projects/${env.FIREBASE_PROJECT_ID}/databases/(default)/documents`
   try {
     if (id === null) return json(200, await listDevices(root, read, pageToken))
+    if (paymentHistory) {
+      const owner = await read(root + '/deviceOwnership/' + id + '?mask.fieldPaths=deviceId')
+      if (owner.status === 404) return json(404, { status: 'DEVICE_NOT_FOUND' })
+      if (!owner.ok) throw new Error('FIRESTORE_READ_FAILED')
+      return json(200, await sandboxPayments(root, read, id, pageToken))
+    }
     const result = await deviceDetails(root, read, id)
     return result ? json(200, result) : json(404, { status: 'DEVICE_NOT_FOUND' })
   } catch (error) {

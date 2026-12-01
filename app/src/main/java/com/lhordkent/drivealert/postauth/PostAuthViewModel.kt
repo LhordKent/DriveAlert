@@ -754,7 +754,7 @@ class PostAuthViewModelFactory(
 }
 
 private fun TrustedContactEmailException.lookupMessage(): String = when (status) {
-    "NO_EMAIL_MATCH" -> "No discoverable Trusted Contact found for this email."
+    "NO_EMAIL_MATCH" -> "No match found for this email. Check the address or use a connection code."
     "INVALID_EMAIL" -> "Enter a complete email address."
     "EMAIL_SEARCH_LIMIT" -> "Too many searches. Wait a few minutes and try again."
     "EMAIL_MATCH_EXPIRED", "EMAIL_MATCH_CHANGED" -> "This match is no longer available. Search again."

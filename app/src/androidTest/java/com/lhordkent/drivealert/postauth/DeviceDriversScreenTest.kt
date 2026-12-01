@@ -1,14 +1,21 @@
 package com.lhordkent.drivealert.postauth
 
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
+import com.lhordkent.drivealert.data.connection.ConnectionCodeTarget
+import com.lhordkent.drivealert.data.connection.DeviceDriverDetails
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
+import com.lhordkent.drivealert.data.connection.TrustedContactEmailException
 import com.lhordkent.drivealert.data.connection.TrustedContactEmailMatch
 import com.lhordkent.drivealert.data.device.*
 import com.lhordkent.drivealert.device.DeviceDriversState
 import com.lhordkent.drivealert.device.DeviceDriverInviteTarget
+import com.lhordkent.drivealert.device.deviceAccessError
 import com.lhordkent.drivealert.ui.postauth.DeviceDriversContent
 import com.lhordkent.drivealert.ui.postauth.AdditionalDriverConnectionNotice
 import com.lhordkent.drivealert.ui.postauth.ScrollableScreen
@@ -19,17 +26,25 @@ import org.junit.Test
 
 class DeviceDriversScreenTest {
     @get:Rule val compose = createComposeRule()
-    @Test fun demoRequiresExplicitConfirmationAndCancellationDoesNotActivate() {
+    @Test fun checkoutShowsSandboxPriceAndRequiresExplicitConfirmation() {
         val reply = DeviceDriverInviteTarget.ByEmail(TrustedContactEmailMatch("Maria", "maria@example.test", "match"))
         val state = mutableStateOf(DeviceDriversState(overview = DeviceAccessOverview(owned = listOf(DeviceOwnership("AABBCCDDEEFF", "owner", "Family camera"))),
             selectedDeviceId = "AABBCCDDEEFF"))
         var confirmations = 0
         var searches = 0
-        compose.setContent { DriveAlertTheme { ScrollableScreen("Subscriptions & Drivers", {}) {
+        compose.setContent { DriveAlertTheme { ScrollableScreen("Additional Drivers", {}) {
             DeviceDriversContent(
                 state.value, {}, {},
-                { state.value = state.value.copy(inviteInput = it) },
-                { searches++; state.value = state.value.copy(target = reply) },
+                { state.value = state.value.copy(inviteInput = it, inviteLookupError = null) },
+                {
+                    searches++
+                    state.value = if (state.value.inviteInput == reply.match.email) {
+                        state.value.copy(target = reply)
+                    } else {
+                        val error = deviceAccessError(TrustedContactEmailException("NO_EMAIL_MATCH"))
+                        state.value.copy(inviteLookupError = error)
+                    }
+                },
                 { confirmations++ },
                 { state.value = state.value.copy(target = null) },
                 { _, _ -> },
@@ -39,43 +54,123 @@ class DeviceDriversScreenTest {
         compose.onNodeWithText("Use a connection code").performScrollTo().performClick()
         compose.onNodeWithText("Driver connection code").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("Search by email").performScrollTo().performClick()
-        compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.SetText)).performScrollTo().performTextInput("maria@example.test")
+        val email = compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.SetText))
+        email.performScrollTo().performTextInput("missing@example.test")
+        val noMatch = compose.onNodeWithText("No match found for this email. Check the address or use a connection code.")
+        noMatch.assertDoesNotExist()
         compose.onNodeWithText("Search", substring = false).performScrollTo().performClick()
-        compose.onNodeWithText("Add this driver?").assertIsDisplayed()
+        noMatch.assertIsDisplayed()
+        compose.onNodeWithText("Additional driver checkout").assertDoesNotExist()
+
+        email.performScrollTo().performTextReplacement(reply.match.email)
+        noMatch.assertDoesNotExist()
+        compose.onNodeWithText("Search", substring = false).performScrollTo().performClick()
+        compose.onNodeWithText("Additional driver checkout").assertIsDisplayed()
         compose.onNodeWithText("Maria").assertIsDisplayed()
         compose.onAllNodesWithText("maria@example.test").onLast().assertIsDisplayed()
-        assertEquals(1, searches)
+        compose.onAllNodesWithText("Family camera").onLast().assertExists()
+        compose.onNodeWithText("₱500.00 · One-time payment").assertIsDisplayed()
+        compose.onNodeWithText("Sandbox only. No real charge. Use a test card.").assertIsDisplayed()
+        assertEquals(2, searches)
         assertEquals(0, confirmations)
-        capture("demo-confirmation")
+        capture("sandbox-checkout")
         compose.onNodeWithText("Cancel").performClick()
         assertEquals(0, confirmations)
         compose.onNodeWithText("Search", substring = false).performScrollTo().performClick()
-        compose.onNodeWithText("Add driver").performClick()
+        compose.onNodeWithText("Continue to Maya").performClick()
         assertEquals(1, confirmations)
     }
 
+    @Test fun displaysVerifiedCheckoutAndLetsTheOwnerRecoverPendingCheckout() {
+        val id = "AABBCCDDEEFF"
+        val pending = DriverCheckout("pending", id, "Maria", DriverCheckoutStatus.PENDING,
+            "https://payments-web-sandbox.maya.ph/v2/checkout")
+        val state = mutableStateOf(DeviceDriversState(
+            overview = DeviceAccessOverview(owned = listOf(DeviceOwnership(id, "owner", "Family camera"))),
+            selectedDeviceId = id,
+            checkouts = listOf(pending),
+        ))
+        var opened: String? = null
+        compose.setContent {
+            DriveAlertTheme {
+                ScrollableScreen("Additional Drivers", {}) {
+                    DeviceDriversContent(
+                        state.value, {}, {}, {}, {}, {}, {}, { _, _ -> },
+                        onOpenCheckout = { opened = it },
+                        onCheckCheckout = {
+                            assertEquals(pending.id, it)
+                            val active = DeviceDriverMembership("${id}__driver", id, "owner", "driver", "Maria", "Family camera", "ACTIVE", 2)
+                            state.value = state.value.copy(
+                                overview = state.value.overview.copy(managed = listOf(active)),
+                                checkouts = listOf(pending.copy(status = DriverCheckoutStatus.SUCCEEDED)),
+                            )
+                        },
+                    )
+                }
+            }
+        }
+        compose.onNodeWithText("Verifying payment").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Resume checkout").performScrollTo().performClick()
+        assertEquals(pending.browserUrl, opened)
+        compose.onNodeWithText("Check status").performScrollTo().performClick()
+        compose.onNodeWithText("Payment successful. Driver added.").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Resume checkout").assertDoesNotExist()
+        capture("sandbox-payment-confirmed")
+    }
+
+    @Test fun connectionCodeCheckoutKeepsItsPriceAndDisclaimerInLightModeAtLargeText() {
+        val deviceId = "AABBCCDDEEFF"
+        val code = "DA" + "B".repeat(26)
+        val state = DeviceDriversState(
+            overview = DeviceAccessOverview(owned = listOf(DeviceOwnership(deviceId, "owner", "Family camera"))),
+            selectedDeviceId = deviceId,
+            target = DeviceDriverInviteTarget.ByCode(ConnectionCodeTarget(userId = "driver", displayName = "Maria", normalizedCode = code)),
+        )
+        compose.setContent {
+            DriveAlertTheme(darkTheme = false) {
+                CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, 1.5f)) {
+                    ScrollableScreen("Additional Drivers", {}) {
+                        DeviceDriversContent(state, {}, {}, {}, {}, {}, {}, { _, _ -> })
+                    }
+                }
+            }
+        }
+        compose.onNodeWithText("₱500.00 · One-time payment").assertIsDisplayed()
+        compose.onNodeWithText("Sandbox only. No real charge. Use a test card.").assertIsDisplayed()
+        compose.onNodeWithText("Continue to Maya").assertIsDisplayed()
+        capture("sandbox-checkout-light-large")
+    }
+
     @Test fun receiverSeesAccessWithoutAnAcceptanceStepAndCanLeave() {
-        val member = DeviceDriverMembership("AABBCCDDEEFF__driver", "AABBCCDDEEFF", "owner", "driver", "Maria", "Family camera", "PENDING", 1)
+        val member = DeviceDriverMembership(
+            "AABBCCDDEEFF__driver", "AABBCCDDEEFF", "owner", "driver", "Maria", "Family camera", "PENDING", 1, "Ana Reyes",
+        )
+        val primaryEmail = "ana@example.test"
         val state = mutableStateOf(DeviceDriversState(overview = DeviceAccessOverview(incoming = listOf(member))))
         var next: String? = null
-        compose.setContent { DriveAlertTheme { ScrollableScreen("Subscriptions & Drivers", {}) {
+        compose.setContent { DriveAlertTheme { ScrollableScreen("Additional Drivers", {}) {
             DeviceDriversContent(state.value, {}, {}, {}, {}, {}, {}, { _, status ->
                 next = status
                 state.value = state.value.copy(overview = DeviceAccessOverview(incoming = listOf(member.copy(status = status, revision = 3))))
-            })
+            }, details = mapOf(member.id to DeviceDriverDetails(primaryDriverEmail = primaryEmail)))
         } } }
         compose.onNodeWithText("Manage driver access").assertDoesNotExist()
         compose.onNodeWithText("You are the primary driver").assertDoesNotExist()
         compose.onNodeWithText("Choose a device to manage").assertDoesNotExist()
-        compose.onNodeWithText("Ask Primary driver to activate your access.").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Ask Ana Reyes to activate your access.").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText(primaryEmail).assertDoesNotExist()
         compose.onNodeWithText("Accept device invitation").assertDoesNotExist()
         compose.onNodeWithText("Decline invitation").assertDoesNotExist()
         compose.runOnIdle { state.value = state.value.copy(overview = DeviceAccessOverview(incoming = listOf(member.copy(status = "ACTIVE", revision = 2)))) }
-        compose.onNodeWithText("Access saved for offline use.", substring = true).performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Added by Ana Reyes").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText(primaryEmail).performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Access saved for offline use. To pair over Bluetooth, open Device Connection in Setup & Device.")
+            .performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("Leave device").performScrollTo().performClick()
         compose.onNodeWithText("Confirm").performClick()
         assertEquals("LEFT", next)
         compose.onNodeWithText("Family camera", substring = true).assertDoesNotExist()
+        compose.onNodeWithText(primaryEmail).assertDoesNotExist()
         compose.onNodeWithText("No shared devices loaded.", substring = true).performScrollTo().assertIsDisplayed()
     }
 
@@ -89,17 +184,17 @@ class DeviceDriversScreenTest {
             overview = DeviceAccessOverview(owned = listOf(DeviceOwnership(deviceId, "owner", "Family camera")), managed = listOf(active) + ended),
             selectedDeviceId = deviceId,
         ))
-        val numbers = mutableStateOf(emptyMap<String, String>())
-        compose.setContent { DriveAlertTheme { ScrollableScreen("Subscriptions & Drivers", {}) {
+        val details = mutableStateOf(emptyMap<String, DeviceDriverDetails>())
+        compose.setContent { DriveAlertTheme { ScrollableScreen("Additional Drivers", {}) {
             DeviceDriversContent(state.value, {}, {}, {}, {}, {}, {}, { id, status ->
                 val members = state.value.overview.managed.map { if (it.id == id) it.copy(status = status) else it }
                 state.value = state.value.copy(overview = state.value.overview.copy(managed = members))
-            }, phoneNumbers = numbers.value)
+            }, details = details.value)
         } } }
         ended.forEach { compose.onNodeWithText(it.driverDisplayName).assertDoesNotExist() }
         compose.onNodeWithText("Active Driver").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("Phone number unavailable").performScrollTo().assertIsDisplayed()
-        compose.runOnIdle { numbers.value = mapOf(active.id to "09123456789") }
+        compose.runOnIdle { details.value = mapOf(active.id to DeviceDriverDetails(phoneNumber = "09123456789")) }
         compose.onNodeWithText("09123456789").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("Active · Demo subscription").assertDoesNotExist()
         capture("additional-driver-phone")
@@ -122,7 +217,7 @@ class DeviceDriversScreenTest {
     @Test fun primaryRoleAndSingleDeviceAreReadableWithoutExpandingOrSelecting() {
         val state = mutableStateOf(DeviceDriversState(overview = DeviceAccessOverview(owned = listOf(
             DeviceOwnership("AABBCCDDEEFF", "owner", "DriveAlert-E9D4"))), selectedDeviceId = "AABBCCDDEEFF"))
-        compose.setContent { DriveAlertTheme { ScrollableScreen("Subscriptions & Drivers", {}) {
+        compose.setContent { DriveAlertTheme { ScrollableScreen("Additional Drivers", {}) {
             DeviceDriversContent(state.value, {}, { id -> state.value = state.value.copy(selectedDeviceId = id) }, {}, {}, {}, {}, { _, _ -> })
         } } }
         compose.onNodeWithText("Manage driver access").assertDoesNotExist()

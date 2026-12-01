@@ -321,10 +321,7 @@ fun WifiProvisioningPanel(
                     }
                     if (shouldOfferBleRecovery(streamState)) {
                         Spacer(Modifier.height(12.dp))
-                        SecondaryButton(if (vision?.disconnectInProgress == true) "Returning to Bluetooth…" else "Go back to Bluetooth (BLE) setup", onReturnToBleSetup, enabled = vision?.disconnectInProgress != true)
-                        Spacer(Modifier.height(12.dp))
-                        SecondaryButton("Open Bluetooth setup after restart", { showRestartRecovery = true }, enabled = vision?.disconnectInProgress != true)
-                        Text("If the camera cannot accept the return request, power the board off and on first. Your account registration and saved Wi-Fi details are kept.", color = TextMuted, style = MaterialTheme.typography.bodySmall)
+                        SecondaryButton("Go back to Bluetooth setup", { showRestartRecovery = true }, enabled = vision?.disconnectInProgress != true)
                     }
                 } else {
                     Text("Connection verified through the live stream.", style = MaterialTheme.typography.bodySmall, color = TextMuted)

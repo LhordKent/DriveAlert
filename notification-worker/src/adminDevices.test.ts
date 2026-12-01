@@ -71,6 +71,37 @@ describe('read-only admin device API', () => {
     })
   })
 
+  it('requires admin authorization for the device payment history and exposes only paginated receipts', async () => {
+    const path = '/' + id + '/sandbox-payments'
+    const reference = '892282f0-0f5f-4e2b-9e83-beaaa598b629'
+    const read = vi.fn()
+    expect((await adminDevicesRequest(request(path), env, async () => ({ uid: 'driver' }), read)).status).toBe(403)
+    expect(read).not.toHaveBeenCalled()
+    read.mockResolvedValueOnce(Response.json(ownership)).mockImplementationOnce(async (url: string, init: RequestInit) => {
+      expect(new URL(url).pathname).toContain('/deviceOwnership/' + id + ':runQuery')
+      expect(JSON.parse(String(init.body)).structuredQuery).toMatchObject({
+        startAt: { before: false, values: [{ integerValue: '1795910400001' },
+          { referenceValue: firestoreRoot + '/deviceOwnership/' + id + '/sandboxPayments/' + reference }] },
+        orderBy: [{ field: { fieldPath: 'confirmedAtMs' }, direction: 'DESCENDING' },
+          { field: { fieldPath: '__name__' }, direction: 'DESCENDING' }],
+        limit: 21,
+      })
+      return Response.json([{ document: { name: firestoreRoot + '/deviceOwnership/' + id + '/sandboxPayments/' + reference, fields: {
+        reference: { stringValue: reference }, driverName: { stringValue: 'Extra driver' },
+        currency: { stringValue: 'PHP' }, amountCentavos: { integerValue: '50000' },
+        confirmedAtMs: { integerValue: '1795910400000' }, needsAttention: { booleanValue: true },
+        secret: { stringValue: 'must not be returned' },
+      } } }])
+    })
+    const response = await adminDevicesRequest(request(path + '?pageToken=1795910400001.' + reference), env, admin, read)
+    expect(response.status).toBe(200)
+    expect(await response.json()).toEqual({
+      payments: [{ reference, driverName: 'Extra driver', currency: 'PHP', amountCentavos: 50_000,
+        confirmedAtMs: 1795910400000, needsAttention: true }],
+      nextPageToken: null,
+    })
+  })
+
   it('reports a missing device before requesting memberships', async () => {
     const read = vi.fn().mockResolvedValue(new Response(null, { status: 404 }))
     const response = await adminDevicesRequest(request('/' + id), env, admin, read)

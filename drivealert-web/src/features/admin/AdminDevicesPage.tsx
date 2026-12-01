@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import type { User } from 'firebase/auth'
 import { ArrowLeft, Camera, ChevronRight, LogOut, UserRound } from 'lucide-react'
 import { Link, Outlet, useLocation, useParams, useSearchParams } from 'react-router-dom'
@@ -147,6 +147,49 @@ export function AdminDevicePage() {
             </li>)}
           </ul>}
       </section>
+      <AdminSandboxPayments key={deviceId} deviceId={deviceId} mainDriver={result.data.device.mainDriver} />
     </>}
   </>
+}
+
+const manilaDate = new Intl.DateTimeFormat('en-PH', {
+  timeZone: 'Asia/Manila', dateStyle: 'medium', timeStyle: 'short',
+})
+
+function AdminSandboxPayments({ deviceId, mainDriver }: { deviceId: string; mainDriver: string }) {
+  const [pageToken, setPageToken] = useState('')
+  const load = useCallback((user: User, id: string, signal: AbortSignal) =>
+    adminRepository.payments(user, id, pageToken, signal), [pageToken])
+  const { result, retry } = useAdminRead(deviceId, load)
+
+  return <section className="mt-7" aria-labelledby="sandbox-payments">
+    <h2 id="sandbox-payments" className="section-title">Payment history</h2>
+    <p className="mb-3 mt-1 text-sm text-secondary">Sandbox only. No real money is charged.</p>
+    {!result ? <PageSkeleton rows={1} /> : 'error' in result ? <div className="surface px-5 py-4" role="alert">
+      <p className="mb-3 text-sm text-secondary">Payment history is temporarily unavailable.</p>
+      <Button variant="secondary" onClick={retry}>Retry payments</Button>
+    </div> : <>
+      {result.data.payments.length === 0 ? <p className="surface px-5 py-5 text-sm text-secondary">No successful payments yet.</p> :
+        <ul className="surface divide-y divide-border-soft">
+          {result.data.payments.map((payment) => <li key={payment.reference} className="grid gap-1 px-5 py-4">
+            <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+              <span className="font-semibold [overflow-wrap:anywhere]">Driver access for {payment.driverName}</span>
+              <span className="text-sm font-semibold tabular-nums">₱{(payment.amountCentavos / 100).toFixed(2)}</span>
+            </div>
+            <p className="text-sm text-secondary [overflow-wrap:anywhere]">Checkout started by {mainDriver}</p>
+            <p className="flex flex-wrap items-baseline gap-x-2 text-sm">
+              <span className="font-medium text-primary">Payment successful</span>
+              <time className="text-secondary" dateTime={new Date(payment.confirmedAtMs).toISOString()}>
+                {manilaDate.format(payment.confirmedAtMs)} Manila time
+              </time>
+            </p>
+            {payment.needsAttention && <span className="text-sm font-semibold text-warning">Access needs attention</span>}
+          </li>)}
+        </ul>}
+      {(pageToken || result.data.nextPageToken) && <nav className="mt-3 flex flex-wrap gap-2" aria-label="Payment history pages">
+        {pageToken && <Button variant="quiet" onClick={() => setPageToken('')}>Latest payments</Button>}
+        {result.data.nextPageToken && <Button variant="quiet" onClick={() => setPageToken(result.data.nextPageToken ?? '')}>Older payments</Button>}
+      </nav>}
+    </>}
+  </section>
 }

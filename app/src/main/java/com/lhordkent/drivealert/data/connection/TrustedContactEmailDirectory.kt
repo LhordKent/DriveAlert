@@ -12,6 +12,7 @@ import org.json.JSONObject
 
 data class TrustedContactEmailMatch(val displayName: String, val email: String, val matchId: String)
 data class ConnectionContactDetails(val email: String?, val phoneNumber: String?)
+data class DeviceDriverDetails(val phoneNumber: String? = null, val primaryDriverEmail: String? = null)
 class ResolvedDeviceDriver(val userId: String, val connectionCode: String)
 
 class TrustedContactEmailException(val status: String) : Exception(status)
@@ -50,18 +51,23 @@ class CloudflareTrustedContactEmailDirectory(
         return ResolvedDeviceDriver(result.getString("targetUid"), result.getString("connectionCode"))
     }
 
-    suspend fun deviceDriverPhoneNumbers(ownerUid: String, accessIds: List<String>): Map<String, String> {
-        val numbers = mutableMapOf<String, String>()
+    suspend fun deviceDriverDetails(userId: String, accessIds: List<String>): Map<String, DeviceDriverDetails> {
+        val details = mutableMapOf<String, DeviceDriverDetails>()
         for (batch in accessIds.chunked(20)) {
             val body = JSONObject().put("accessIds", JSONArray(batch))
-            val rows = request(ownerUid, "/v1/device-driver-details", body).getJSONArray("details")
+            val rows = request(userId, "/v1/device-driver-details", body).getJSONArray("details")
             for (index in 0 until rows.length()) {
                 val row = rows.getJSONObject(index)
                 val id = row.getString("accessId")
-                if (id in batch && !row.isNull("phoneNumber")) numbers[id] = row.getString("phoneNumber")
+                if (id in batch) {
+                    details[id] = DeviceDriverDetails(
+                        phoneNumber = if (row.isNull("phoneNumber")) null else row.getString("phoneNumber"),
+                        primaryDriverEmail = if (row.isNull("primaryDriverEmail")) null else row.getString("primaryDriverEmail"),
+                    )
+                }
             }
         }
-        return numbers
+        return details
     }
 
     suspend fun connectionContactDetails(userId: String, connectionIds: List<String>): Map<String, ConnectionContactDetails> {

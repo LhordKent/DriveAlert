@@ -42,6 +42,7 @@ async function signIn(page: Page, email: string, password: string) {
 
 test('verified admin opens a branded device directory and drills into each roster', async ({ page }) => {
   const credentials = await adminAccount()
+  let paymentFailure = true
   await page.route('**/v1/admin/devices**', async (route) => {
     const headers = {
       'access-control-allow-origin': 'http://127.0.0.1:4173',
@@ -54,7 +55,21 @@ test('verified admin opens a branded device directory and drills into each roste
       return
     }
     expect(route.request().headers()['authorization']?.startsWith('Bearer ')).toBe(true)
-    const id = new URL(route.request().url()).pathname.split('/').at(-1)
+    const url = new URL(route.request().url())
+    if (url.pathname.endsWith('/sandbox-payments')) {
+      if (url.pathname.includes(first.id) && paymentFailure) {
+        paymentFailure = false
+        await route.fulfill({ status: 503, json: { status: 'UNAVAILABLE' }, headers })
+        return
+      }
+      const payments = url.pathname.includes(first.id) ? [{
+        reference: 'sandbox-reference-500', driverName: 'Alex Reyes', amountCentavos: 50000, currency: 'PHP',
+        confirmedAtMs: Date.UTC(2026, 10, 29, 8, 15), needsAttention: false,
+      }] : []
+      await route.fulfill({ json: { payments, nextPageToken: null }, headers })
+      return
+    }
+    const id = url.pathname.split('/').at(-1)
     const body = id === 'devices' ? { devices: [first, second], nextPageToken: null } :
       id === first.id ? { device: first, drivers: [{ name: 'Alex Reyes', status: 'ACTIVE' }, { name: 'Mara Santos', status: 'PENDING' }] } :
         { device: second, drivers: [] }
@@ -76,15 +91,29 @@ test('verified admin opens a branded device directory and drills into each roste
   await expect(page.getByText('Alex Reyes')).toBeVisible()
   await expect(page.getByText('Mara Santos')).toBeVisible()
   await expect(page.getByText('Pending', { exact: true })).toBeVisible()
-  await expect(page.getByText(/demo|payment|trusted contact/i)).toHaveCount(0)
+  const payments = page.getByRole('region', { name: 'Payment history' })
+  await expect(payments.getByText('Payment history is temporarily unavailable.')).toBeVisible()
+  await expect(page.getByRole('region', { name: 'Main driver' })).toBeVisible()
+  await payments.getByRole('button', { name: 'Retry payments' }).click()
+  await expect(payments.getByText('₱500.00')).toBeVisible()
+  await expect(payments.getByText('Sandbox only. No real money is charged.')).toBeVisible()
+  await expect(payments.getByText('sandbox-reference-500', { exact: false })).toHaveCount(0)
+  await expect(payments.getByText('Driver access for Alex Reyes')).toBeVisible()
+  await expect(payments.getByText('Checkout started by Rosa Reyes')).toBeVisible()
+  await expect(payments.getByText('Payment successful', { exact: true })).toBeVisible()
+  await expect(payments.locator('time')).toHaveText(/4:15.*Manila time/i)
   if (output) await page.screenshot({ path: resolve(output, 'admin-device-desktop.png') })
 
   await page.setViewportSize({ width: 360, height: 790 })
+  await expect(payments.getByText('Checkout started by Rosa Reyes')).toBeVisible()
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+  if (output) await payments.screenshot({ path: resolve(output, 'admin-payment-mobile.png') })
   await page.getByRole('link', { name: 'All devices' }).click()
   await expect(page.getByText('Sofia Cruz')).toBeVisible()
   if (output) await page.screenshot({ path: resolve(output, 'admin-devices-mobile.png') })
   await page.getByRole('link', { name: /South unit.*Sofia Cruz/ }).click()
   await expect(page.getByText('No additional drivers have been added.')).toBeVisible()
+  await expect(page.getByText('No successful payments yet.')).toBeVisible()
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
   if (output) await page.screenshot({ path: resolve(output, 'admin-device-mobile.png') })
   await page.getByRole('button', { name: 'Sign out' }).click()
@@ -102,4 +131,14 @@ test('a verified ordinary account cannot open direct admin links', async ({ page
   await page.goto('/admin/devices/' + first.id)
   await expect(page.getByRole('heading', { name: 'Admin access required' })).toBeVisible()
   expect(requests).toEqual([])
+})
+
+test('Maya return opens the app through an opaque checkout reference', async ({ page }) => {
+  const order = '892282f0-0f5f-4e2b-9e83-beaaa598b629'
+  await page.goto('/sandbox-payment/return?order=' + order)
+  await expect(page.getByRole('heading', { name: 'Return to DriveAlert' })).toBeVisible()
+  await expect(page.getByText('Sandbox only. No real money is charged.')).toBeVisible()
+  await expect(page.getByRole('link', { name: 'Open DriveAlert' })).toHaveAttribute('href', 'drivealert://payments/return/' + order)
+  await page.goto('/sandbox-payment/return?order=unexpected')
+  await expect(page.getByRole('link', { name: 'Open DriveAlert' })).toHaveCount(0)
 })

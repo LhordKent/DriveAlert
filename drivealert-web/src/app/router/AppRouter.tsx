@@ -11,12 +11,14 @@ import { DriverDetailPage } from '../../features/drivers/DriverDetailPage'
 import { RecordDetailPage } from '../../features/records/RecordDetailPage'
 import { RequestsPage } from '../../features/requests/RequestsPage'
 import { AccountPage } from '../../features/account/AccountPage'
+import { SandboxCheckoutReturnPage } from '../../features/account/SandboxCheckoutReturnPage'
 import { HistorySettingsPage } from '../../features/settings/HistorySettingsPage'
 import { SettingsPage } from '../../features/settings/SettingsPage'
 import { AboutPage } from '../../features/about/AboutPage'
 import { NotFoundPage } from '../../features/about/NotFoundPage'
 
 const router = createBrowserRouter([
+  { path: '/sandbox-payment/return', element: <SandboxCheckoutReturnPage /> },
   { path: '/', element: <Navigate to="/dashboard" replace /> },
   {
     element: <PublicOnlyRoute />,

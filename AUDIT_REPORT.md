@@ -1,6 +1,47 @@
 # DriveAlert System Audit — 2026-11-11
 
-## Current status (plain English) - last updated 2026-11-28
+## Current status (plain English) - last updated 2026-12-01
+
+- **Hard test without IoT (2026-12-01).** Reproduced two Stage 3 retry failures, incomplete profiles when signup moves browsers, misleading delayed-alert times, and malformed requests returning server errors. The [current software hard test](#software-hard-test-without-iot--2026-12-01) records the results and coverage.
+
+- **Primary driver identity (2026-12-01).** Android shows who added an active shared device, using the name saved with the grant and the primary driver's email from the Worker. The Worker verifies that the signed-in additional driver still has active access. The Android build, 361 unit tests, two emulator screen tests, and 42 Worker tests passed. Deployed the Worker and installed the APK in place on the TECNO at 12:41 AM Manila. Verified the name and email on the live shared device, the installed APK hash, and preservation of the app data and sign-in.
+
+- **Android invite and device directions (2026-12-01).** The Trusted Contact invite explains which details are shared, including the saved phone number after approval, without displaying the sender's name or email. Additional Drivers uses plain Bluetooth pairing and registration directions. Passed 361 Android unit tests and two emulator screen tests. Installed in place on the TECNO and verified its app data and sign-in were preserved. The emulator was shut down.
+
+- **Hard test without IoT (2026-11-30).** Reproduced duplicate Stage 3 push submissions during overlapping retries and loss of sign-up details when a contact first signs in through a different browser. The tested app, portal, database and server results are in the [software hard-test report](#software-hard-test-without-iot--2026-11-30).
+
+- **Timing audit (2026-11-30).** Added the teammate handoff in [DriveAlert timing audit](TIMING_AUDIT.md), covering alerts, speaker playback, camera recovery, contact delivery, checkout and retention. Verified 363 Android unit tests, 73 web tests, 44 Worker tests, 37 Firestore emulator tests and two native firmware checks. Real camera and speaker latency and live push delivery still need measurement.
+
+- **Bluetooth recovery (2026-11-30).** On the Starting camera screen, replaced the two Bluetooth recovery buttons with “Go back to Bluetooth setup”. It keeps the manual-restart confirmation and opens Bluetooth discovery on the phone. Passed the Android build, three focused unit tests, and an emulator test for Cancel and confirmation. Installed the APK on the TECNO at 1:33 AM Manila with app data preserved. The installed APK hash and launch were verified.
+
+### 2026-11-30 — Sandbox checkout rollout
+
+- **Physical additional-driver check (2026-11-30).** The user reported Gabriel Borces could connect and use the camera on the second tap of the saved Bluetooth device. The first attempt showed a provisioning-status message. TECNO logs show Wi-Fi setup completed at 1:17 AM Manila. The exact cause of the first failure was not captured.
+
+- **Admin receipt labels (2026-11-30).** The web preview identifies the additional driver, labels the main driver as the person who started checkout, and displays “Payment successful” with the amount and confirmation time. The reference is hidden. The user asked to preview the change before publishing.
+
+- **Hosted card form fix (2026-11-30).** Cloudflare Workers rejected the redirect mode used for outgoing Maya requests. Switched to manual redirects with status handling, added one reference-checked creation retry, and deployed the Worker. The affected live order recovered a Maya-hosted link, and the TECNO displayed Resume checkout. The live card submission is pending.
+
+- The ₱500 sandbox checkout is enabled on the live Worker. The Firebase rules, index, and web admin Payment history are published. Cloudflare checks payment status every two minutes.
+- The live TECNO owner session received HTTP 200 from checkout and HTTP 403 from the admin-only receipt endpoint. The current web assets serve both admin and payment return.
+- Passed 363 Android unit tests, 7 Android checkout screen checks, 43 Worker tests, 37 Firestore rules tests, 73 web unit/component tests, and 20 browser tests. Four cross-platform browser audit cases were skipped. Actual Maya Sandbox payment and cancellation passed with isolated Firebase data. Duplicate starts and repeated confirmation produced one receipt. A full payment on the live Firebase project and physical camera pairing are still untested.
+
+### 2026-11-30 — Email searches with no match
+
+- On Android, both invite screens show **No match found for this email** below the search field and offer a connection code as a fallback.
+- The APK built and 363 Android unit tests, nine Android emulator checks, and six email lookup service tests passed. Physical-phone testing of the message is pending.
+
+### 2026-11-29 — Maya Sandbox additional-driver checkout
+
+- At 11:54 PM Manila, installed the background payment-status cleanup on the TECNO LE6h with app data preserved. The build and Android unit tests passed. Opened Additional Drivers on the phone and verified that the warning only triggered by opening the tab is gone.
+
+- At 11:18 PM Manila, updated the TECNO preview in place with standard payment labels and one short sandbox disclaimer. The APK hash matched, its app identity and data directories stayed the same, and DriveAlert opened. All seven Android checkout checks and three focused browser tests passed after the wording change.
+
+- Installed the Android preview on the TECNO LE6h at 11:14 PM Manila. The updated app opened, its APK hash matched, and its original install time, app identity, and data directories were preserved. The payment server and admin website still need the coordinated rollout.
+
+- Checkpointed current Android, web, and Worker source as `a2af245d` on GitHub, then implemented checkout on `codex/maya-sandbox-checkout`.
+- Android **Additional Drivers** shows a one-time ₱500 test checkout. The Worker independently verifies payment and activates the new driver's access in Firestore. The web admin shows successful test payments per device.
+- Passed 363 Android unit tests, 7 Android checkout screen tests, 43 Worker tests, 37 Firestore rules tests, 73 web unit and component tests, and 20 browser tests. A real Maya Sandbox test card completed the flow through background activation in Firestore Emulator and produced exactly one admin receipt. The release still needs deployment approval, a dedicated Maya Sandbox webhook, and a physical Bluetooth pairing check. See `output/sandbox-checkout-verification/TEST_RESULTS.md`.
 
 ### 2026-11-28 — Cancel stale mouth-blocked warnings
 
@@ -381,6 +422,72 @@ Note: Steam uses port 8080 on this PC, so the local database tests were run on p
 ## Technical details
 
 Scope: Firestore rules, notification-worker (Cloudflare), web portal, Android app (auth, sync, device access, monitoring service), ESP32 firmware authorization and HTTP layer. Every finding below was traced through the code. When the audit was first written, nothing had been modified; fixes since then are listed under **Current status** above.
+
+## Software hard test without IoT — 2026-12-01
+
+Tested the current working copy of `codex/maya-sandbox-checkout`, including local changes. Used Android API 35, local Firebase Auth and Firestore, local Cloudflare D1, and throwaway accounts. Push and payment tests used simulated provider responses.
+
+### Confirmed product defects
+
+| Finding | What happened |
+|---|---|
+| Stage 3 retries can send duplicates | The push provider returned HTTP 503 once. Two overlapping retries both returned HTTP 200 and submitted the same notification to the same installation twice. A sequential repeat submitted it once in total. [Worker delivery loop](notification-worker/src/index.ts#L125) |
+| A pending Stage 3 alert can fail after a contact is removed and approved again | The new approval date made the old record ineligible, but its pending delivery remained. Two retries returned HTTP 503 because the formatter tried to read an empty list. The next group with an eligible record delivered successfully. [Record filtering](notification-worker/src/index.ts#L137), [formatter](notification-worker/src/fcm.ts#L23) |
+| Web signup loses profile details when verification and first sign-in move to another browser | Signed up in Chrome with first, middle and last names, a suffix and a phone number. First sign-in from Brave put the suffix in Last name, combined the other names in First name and left Middle name, Suffix and Phone blank. Returning to Chrome kept the incomplete profile. [Registration fallback](drivealert-web/src/repositories/authRepository.ts#L30) |
+| Delayed push summaries show unlabeled UTC | An alert at 10:00 AM Manila appeared as 2:00 AM with no timezone label. [Push formatter](notification-worker/src/fcm.ts#L14) |
+| Malformed notification calls return a server error | Invalid JSON on device registration and a JSON `null` dispatch both returned HTTP 503 with internal parser or runtime text. [Request parsing](notification-worker/src/index.ts#L23), [Worker error response](notification-worker/src/index.ts#L201) |
+
+### Test results
+
+| Area | Result |
+|---|---|
+| Android build, detection and storage | App and test APKs built. All 361 unit tests passed. They exercised calibration, eye closure, yawning, head nodding, lighting, warning timing, stream parsing, connection recovery, history and sync. Lint reported 0 errors and 84 warnings. |
+| Android emulator | 116 distinct checks passed across the original runs and focused reruns. The screen and storage run had 103 passes, 2 failures and 2 hardware-only skips. Registration and profile edits passed separately. All 10 Android integration scenarios passed across runs, including email lookup and sending, relationship changes, real Room-to-Firestore uploads, automatic resumption after losing connectivity, and local Android notification posting. |
+| Web portal | All 73 unit and component checks, 20 standard browser checks and four Android-to-web checks passed across runs. Coverage included authentication, invites, read-only shared history, retention, account settings, appearance, admin access, payment return links and automated accessibility checks. Type checking, lint and the production build passed. Vite flagged the 1.16 MB JavaScript bundle, about 316 kB compressed. |
+| Firebase | All 37 local Auth and Firestore checks passed. They covered verification, role and account boundaries, relationship transitions and revocation, Stage 3 record access and additional-driver access. |
+| Worker, D1 and Maya checkout | Type checking, all three local D1 migrations and local Worker startup passed. The unmodified suite passed 44 of 45 tests. The remaining test passed in a temporary copy updated to expect the primary driver's email for an active additional driver and no details after removal. Checkout tests exercised lost responses, duplicate confirmations, access activation and one receipt using a simulated payment provider. |
+| Desktop detection prototype and LED MVP | All 105 Python prototype checks and all 6 Android LED MVP unit tests passed. The LED MVP Android app and its ESP32 sketch both built. |
+| Camera firmware software | The ESP32-CAM build passed at 59% of program storage and 27% of memory for global variables. All three PC tests passed using hardware stubs for warning output, authorization and session expiry. |
+
+### Test harness findings and limits
+
+- The Android calibration test expected old instructions, and the keyboard test always tried to dismiss a hotspot dialog that only appears when the phone confirms its hotspot is off. Four invitation tests still looked for the old Invite button label. The six cases passed with temporary updates to those tests.
+- The four Android-to-web tests looked for the removed Approved badge. A temporary copy verified the current Connected Drivers screen, two Android-uploaded alerts and web acceptance of a fresh invitation from Android.
+- The isolated Android network originally lacked the validation signal that WorkManager requires. Local validation allowed the offline queue and notification tests to pass. One immediate follow-up reported an existing connection during fixture setup. That scenario passed when run on its own with a fresh fixture. One web history test initially timed out at sign-in and passed on its own.
+- Live camera frames, real Bluetooth pairing, speaker output and physical LED response require hardware. Live FCM delivery, real email delivery, Maya-hosted card submission and production behavior were outside this run.
+
+## Software hard test without IoT — 2026-11-30
+
+Tested the current working copy of `codex/maya-sandbox-checkout`, including local changes. Used an Android API 35 emulator, local Firebase, synthetic accounts, and simulated push and payment providers.
+
+### Product issues reproduced
+
+| Finding | What happened |
+|---|---|
+| Duplicate Stage 3 push submissions | After the simulated push provider returned HTTP 503, two simultaneous retries of the same alert both got HTTP 200 and both submitted the alert for the same contact. Sending the same request again after delivery produced one submission in total. Overlapping requests can both read the delivery as pending before either marks it sent. [Worker delivery loop](notification-worker/src/index.ts#L125) |
+| Contact sign-up details lost across browsers | Signed up in Chrome with first, middle, and last names, a suffix and the required phone number, then verified and first signed in through Brave. The account opened, but the saved profile put the suffix in Last name, combined the rest of the name in First name, and omitted the structured middle name, suffix and phone. Returning to Chrome left the incomplete profile in place. [Registration fallback](drivealert-web/src/repositories/authRepository.ts#L30) |
+| Delayed push summaries show unlabeled UTC | A sample event shown as 10:00 AM in Manila appeared as 2:00 AM in the notification text, with no timezone label. [Push formatter](notification-worker/src/fcm.ts#L11) |
+| Malformed notification API inputs are reported as server outages | Invalid JSON on device registration and a JSON `null` dispatch body each returned HTTP 503 with the underlying error text. An invalid request should return a stable client error. [Request parsing](notification-worker/src/index.ts#L25), [Worker error handler](notification-worker/src/index.ts#L198) |
+
+The current approval cutoff also withheld a Stage 3 notification from a contact approved after the record's qualifying period started. The automated sharing policy consistently uses the period start. For a transition, that can be the start of Stage 2, even when the contact was approved before Stage 3 itself. [Timing audit](TIMING_AUDIT.md#8-timing-issues-the-code-exposes), [Firestore sharing rule](firestore.rules#L171)
+
+### Test results
+
+| Area | Result |
+|---|---|
+| Android build, logic and storage | Debug app and test APKs built. All 363 unit tests passed on a fresh rerun, covering detector logic, calibration, warning stages, connection recovery, alert output, history and sync. Android lint reported 0 errors and 84 warnings. |
+| Android screens and backend | 116 distinct emulator checks passed across the original run and focused reruns. The original screen and storage run had 103 passes, two UI assertion failures and two hardware-only skips. Registration passed separately. Six of ten integration cases passed as written. The four invitation cases and two UI cases passed after updating temporary tests to use the current Invite button, calibration wording and conditional hotspot dialog. |
+| Web portal | All 73 unit and component tests, 20 standard browser tests and four Android-to-web browser checks passed. The four cross-platform tests passed with a temporary change from the removed Approved badge to the current Connected Drivers screen. They verified a relationship, two actual Android-uploaded alerts, and a web acceptance of an invitation resent from Android. ESLint, type checking and the production build passed. The production bundle reported a 1.16 MB main chunk before compression. |
+| Firebase | All 37 local Auth and Firestore tests passed, including unverified access, cross-account restrictions, invitation transitions, alert access and additional-driver rules. |
+| Worker, D1 and checkout | Type checking and all 44 tests passed with the Firebase emulators. All three D1 migrations applied locally. An extra HTTP check with simulated Maya confirmed checkout reuse, order-access restrictions, access withheld until confirmation, and one ₱500 admin receipt after a repeated webhook. An extra push check confirmed recipient scoping and recorded the overlapping retry failure above. |
+| Other software | All 105 desktop detection-prototype tests passed without a webcam. The separate LED MVP built and passed all 6 unit tests. All three native firmware tests passed on the PC using hardware stubs for warning output, session expiry and device authorization. |
+
+### Remaining verification
+
+- The camera video stream, sensor conditions, Bluetooth pairing with an actual board and physical speaker output require the IoT equipment.
+- Push submission and Android notification posting used synthetic inputs. The Maya HTTP checkout used a simulated provider response. Live FCM delivery, live Maya card submission and production deployment parity were outside this local run.
+- The initial Android emulator startup and a few timing-sensitive tests failed under concurrent load. The Android, web and Worker unit suites passed on rerun. A saved airplane-mode setting blocked the first Android registration run. Registration passed after restoring emulator connectivity.
+- The temporary UI assertion changes were used only for this run. The versioned [Android invitation tests](app/src/androidTest/java/com/lhordkent/drivealert/postauth/SoftwareIntegrationAuditTest.kt#L427), [calibration test](app/src/androidTest/java/com/lhordkent/drivealert/monitoring/CalibrationInstructionsScreenTest.kt#L49), [keyboard test](app/src/androidTest/java/com/lhordkent/drivealert/postauth/DeviceConnectionKeyboardTest.kt#L65) and [Android-to-web tests](drivealert-web/e2e/software-integration-audit.spec.ts#L31) still contain their original assertions.
 
 ## Summary
 

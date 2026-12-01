@@ -93,7 +93,7 @@ fun DeviceConnectionScreen(
         Spacer(Modifier.height(22.dp))
         SecondaryButton("Manage device access", onManageDeviceAccess)
         Spacer(Modifier.height(8.dp))
-        Text("Open Subscriptions & Drivers to manage account access and invitations. Back returns you to this connection screen.", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+        Text("Open Additional Drivers to manage account access and invitations. Back returns you to this connection screen.", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
         Spacer(Modifier.height(20.dp))
         if (provisioningViewModel == null) {
             WifiProvisioningPanel(

@@ -167,7 +167,7 @@ private val driverNavItems = listOf(
 )
 
 @Composable
-fun DriveAlertApp() {
+fun DriveAlertApp(checkoutReturnOrder: String? = null, onCheckoutReturnHandled: () -> Unit = {}) {
     val application = LocalContext.current.applicationContext as DriveAlertApplication
     val permissionPreferences = remember {
         application.getSharedPreferences("drivealert_permission_prompts", android.content.Context.MODE_PRIVATE)
@@ -264,6 +264,8 @@ fun DriveAlertApp() {
         previewFrames = visionViewModel.previewFrame,
         provisioningViewModel = provisioningViewModel,
         deviceDriversViewModel = deviceDriversViewModel,
+        checkoutReturnOrder = checkoutReturnOrder,
+        onCheckoutReturnHandled = onCheckoutReturnHandled,
         onStartVision = visionViewModel::startVision,
         onRetryDeviceConnection = visionViewModel::retryVisionConnection,
         onConfirmAlignment = visionViewModel::confirmAlignment,
@@ -372,6 +374,8 @@ fun DriveAlertApp(
     previewFrames: kotlinx.coroutines.flow.StateFlow<com.lhordkent.drivealert.detection.frame.SharedBitmapFrame?>? = null,
     provisioningViewModel: WifiProvisioningViewModel? = null,
     deviceDriversViewModel: com.lhordkent.drivealert.device.DeviceDriversViewModel? = null,
+    checkoutReturnOrder: String? = null,
+    onCheckoutReturnHandled: () -> Unit = {},
     onStartVision: () -> Unit = {},
     onRetryDeviceConnection: () -> Unit = onStartVision,
     onConfirmAlignment: () -> Unit = {},
@@ -473,6 +477,18 @@ fun DriveAlertApp(
         }
     }
 
+    LaunchedEffect(checkoutReturnOrder, user?.uid, postAuthState.isProfileLoading, postAuthState.userRole) {
+        val order = checkoutReturnOrder ?: return@LaunchedEffect
+        if (user == null || postAuthState.isProfileLoading) return@LaunchedEffect
+        val viewModel = deviceDriversViewModel ?: return@LaunchedEffect
+        if (postAuthState.userRole == UserRole.DRIVER || postAuthState.userRole == UserRole.BOTH) {
+            viewModel.bind(user.uid)
+            navController.navigate(PostAuthRoutes.DRIVER_SUBSCRIPTIONS) { launchSingleTop = true }
+            viewModel.checkCheckout(order)
+        }
+        onCheckoutReturnHandled()
+    }
+
     Surface(color = MaterialTheme.colorScheme.background) {
         NavHost(navController = navController, startDestination = AuthRoutes.STARTER) {
             authGraph(navController, callbacks, operationState, onNavigate)
@@ -527,7 +543,7 @@ fun DriveAlertApp(
                 )
             }
             composable(PostAuthRoutes.DRIVER_SUBSCRIPTIONS) {
-                com.lhordkent.drivealert.ui.postauth.ScrollableScreen("Subscriptions & Drivers", navController::popBackStack) {
+                com.lhordkent.drivealert.ui.postauth.ScrollableScreen("Additional Drivers", navController::popBackStack) {
                     deviceDriversViewModel?.let {
                         com.lhordkent.drivealert.ui.postauth.DeviceDriversPanel(it, sessionState.user?.uid)
                     }
@@ -682,8 +698,6 @@ fun DriveAlertApp(
                     onLookup = onLookupConnectionCode,
                     onLookupEmail = onLookupConnectionEmail,
                     onSend = onSendTrustedContactRequest,
-                    senderName = postAuthState.profileDisplayName,
-                    senderEmail = postAuthState.accountEmail,
                     onClear = onClearConnectionInvite,
                     onBack = navController::popBackStack,
                 )

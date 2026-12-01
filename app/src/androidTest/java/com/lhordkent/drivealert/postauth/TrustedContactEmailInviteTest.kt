@@ -2,6 +2,7 @@ package com.lhordkent.drivealert.postauth
 
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -47,6 +48,9 @@ class TrustedContactEmailInviteTest {
         compose.onNodeWithText("Search").performScrollTo().performClick()
         compose.onNodeWithText("Demo Contact").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("contact@example.test").assertIsDisplayed()
+        compose.onNodeWithTag(PostAuthTestTags.INVITE_SHARING_NOTICE).performScrollTo().assertTextEquals(
+            "The recipient can see your name and email address. After accepting, they can also see your saved phone number.",
+        )
         compose.runOnIdle { assertEquals(1, searches); assertEquals(0, invites) }
 
         email.performScrollTo().performTextReplacement("new@example.test")

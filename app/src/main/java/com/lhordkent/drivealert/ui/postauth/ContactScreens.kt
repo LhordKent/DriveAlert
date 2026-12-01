@@ -330,8 +330,6 @@ fun InviteConnectionScreen(
     onSend: () -> Unit,
     onClear: () -> Unit,
     onBack: () -> Unit,
-    senderName: String = "",
-    senderEmail: String = "",
 ) {
     var useEmail by rememberSaveable { mutableStateOf(true) }
     var input by rememberSaveable { mutableStateOf("") }
@@ -415,7 +413,7 @@ fun InviteConnectionScreen(
             }
             Spacer(Modifier.height(12.dp))
             Text(
-                connectionSharingNotice(senderName, senderEmail),
+                "The recipient can see your name and email address. After accepting, they can also see your saved phone number.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = TextSecondary,
                 modifier = Modifier.testTag(PostAuthTestTags.INVITE_SHARING_NOTICE),
@@ -487,11 +485,4 @@ private fun Stage3SyncRecordRow(record: Stage3SyncRecord) {
         Spacer(Modifier.height(7.dp))
         Text(record.signs.joinToString { it.label }.ifBlank { "No recognized signs" }, style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
     }
-}
-
-/** Tells the sender exactly what the other person will see; nothing is typed by the sender. */
-internal fun connectionSharingNotice(name: String, email: String): String {
-    val shared = listOfNotNull(name.trim().ifBlank { null }?.let { "name ($it)" }, email.trim().ifBlank { null }?.let { "email ($it)" })
-    return if (shared.isEmpty()) "Your name and email will be visible to the person you send this request to."
-    else "Your ${shared.joinToString(" and ")} will be visible to the person you send this request to."
 }

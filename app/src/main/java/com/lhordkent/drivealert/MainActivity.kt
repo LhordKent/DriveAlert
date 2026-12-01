@@ -1,5 +1,6 @@
 package com.lhordkent.drivealert
 
+import android.content.Intent
 import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
 import android.os.Bundle
@@ -17,8 +18,25 @@ import com.lhordkent.drivealert.ui.theme.DriveAlertTheme
 import com.lhordkent.drivealert.ui.theme.LightPalette
 
 class MainActivity : ComponentActivity() {
+    private var checkoutReturnOrder by mutableStateOf<String?>(null)
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        captureCheckoutReturn(intent)
+    }
+
+    private fun captureCheckoutReturn(intent: Intent) {
+        val data = intent.data ?: return
+        if (intent.action != Intent.ACTION_VIEW || data.scheme != "drivealert" || data.encodedAuthority != "payments" ||
+            data.pathSegments.size != 2 || data.pathSegments[0] != "return") return
+        checkoutReturnOrder = data.pathSegments[1].takeIf {
+            it.matches(Regex("[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}"))
+        }
+    }
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        captureCheckoutReturn(intent)
         val appearance = getSharedPreferences("appearance", MODE_PRIVATE)
         var darkTheme by mutableStateOf(appearance.getBoolean("darkTheme", true))
         applyWindowAppearance(darkTheme)
@@ -31,7 +49,10 @@ class MainActivity : ComponentActivity() {
                     darkTheme = dark
                 },
             ) {
-                DriveAlertApp()
+                DriveAlertApp(checkoutReturnOrder) {
+                    checkoutReturnOrder = null
+                    setIntent(Intent(intent).setData(null))
+                }
             }
         }
     }

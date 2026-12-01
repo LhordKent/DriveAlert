@@ -1,3 +1,4 @@
+import { DEVICE_CHECKOUTS_PATH, MAYA_WEBHOOK_PATH, deviceCheckoutRequest, reconcileSandboxPayments } from './deviceCheckouts'
 import { verifyFirebaseToken } from './auth'
 import { approvedConnections, readStageRecord } from './firestore'
 import { contentFor, sendFcm } from './fcm'
@@ -182,8 +183,12 @@ async function route(request: Request, env: Env): Promise<Response> {
 }
 
 export default {
+  async scheduled(_event, env) {
+    await reconcileSandboxPayments(env)
+  },
   async fetch(request: Request, env: Env): Promise<Response> {
     const path = new URL(request.url).pathname
+    if (path === DEVICE_CHECKOUTS_PATH || path === MAYA_WEBHOOK_PATH) return deviceCheckoutRequest(request, env)
     if (path === ADMIN_DEVICES_PATH || path.startsWith(ADMIN_DEVICES_PATH + '/')) return adminDevicesRequest(request, env)
     if (path === CONNECTION_DETAILS_PATH || path === DEVICE_DRIVER_DETAILS_PATH) {
       return connectionDetailsRequest(request, env)

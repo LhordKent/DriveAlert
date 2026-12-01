@@ -110,7 +110,7 @@ fun SettingsScreen(
         }
     }
     if (isDriver) SettingsRow("Setup & Device", onSetupDevice, supportingText = "Connection, camera alignment, and notification readiness")
-    if (isDriver) SettingsRow("Subscriptions & Drivers", onSubscriptions, supportingText = "Demo subscriptions, additional drivers, and device invitations")
+    if (isDriver) SettingsRow("Additional Drivers", onSubscriptions, supportingText = "Manage drivers and shared device access")
     if (isDriver) SettingsRow("Monitoring Activity", onMonitoringActivity, supportingText = "Current monitoring status and detected signs")
     SettingsRow("History & Storage", onHistory, supportingText = "Automatic deletion and history retention on this phone")
     if (isDriver) SettingsRow("Monitoring Logs", onMonitoringLogs, supportingText = "Session timeline, sign values, alarm results and log deletion")
