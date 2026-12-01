@@ -10,6 +10,8 @@ import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.Source
 import com.lhordkent.drivealert.data.profile.FirestoreUserProfileRepository
 import com.lhordkent.drivealert.data.profile.UserProfileUpdate
+import com.lhordkent.drivealert.data.profile.UserRole
+import com.lhordkent.drivealert.postauth.PostAuthViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
@@ -28,16 +30,19 @@ import java.net.URL
 import java.util.UUID
 
 class RegistrationBackendTest {
-    @Test
-    fun verificationCreatesProfilesWithAndWithoutSuffixAndProfileEditsPreserveIt() = runBlocking {
-        val instrumentation = InstrumentationRegistry.getInstrumentation()
+    private val instrumentation get() = InstrumentationRegistry.getInstrumentation()
+
+    private fun requireEmulators() {
         assumeTrue(
             "Requires the isolated Android and Firebase emulators",
             InstrumentationRegistry.getArguments().getString("auditSerial") == "emulator-5556"
                 && Build.HARDWARE == "ranchu",
         )
-        val auth = FirebaseAuth.getInstance().apply { useEmulator("10.0.2.2", 9195) }
-        val firestore = FirebaseFirestore.getInstance().apply { useEmulator("10.0.2.2", 8185) }
+    }
+
+    @Test
+    fun verificationCreatesProfilesWithAndWithoutSuffixAndProfileEditsPreserveIt() = runBlocking {
+        requireEmulators()
         val profiles = FirestoreUserProfileRepository(firestore)
         val context = instrumentation.targetContext
         val preferencesName = "registration-backend-test"
@@ -111,6 +116,61 @@ class RegistrationBackendTest {
         }
     }
 
+    @Test
+    fun verifiedWebSignupKeepsItsDetailsWhenAndroidSignsInFirst() = runBlocking {
+        requireEmulators()
+        val browserEmail = InstrumentationRegistry.getArguments().getString("webSignupEmail")
+        val email = browserEmail ?: "web-to-android-${UUID.randomUUID()}@example.test"
+        val password = "Password123!"
+        val profiles = FirestoreUserProfileRepository(firestore)
+        auth.signOut()
+        try {
+            if (browserEmail == null) {
+                val pending = checkNotNull(auth.createUserWithEmailAndPassword(email, password).await().user)
+                firestore.collection("pendingRegistrations").document(pending.uid).set(mapOf(
+                    "firstName" to "Mara", "middleName" to "Luz", "lastName" to "Santos",
+                    "suffix" to "III", "phoneNumber" to "09000000000",
+                )).await()
+                pending.sendEmailVerification().await()
+                auth.applyActionCode(emailVerificationCode(email)).await()
+                auth.signOut()
+            }
+            val user = checkNotNull(auth.signInWithEmailAndPassword(email, password).await().user)
+            val profileRef = firestore.collection("users").document(user.uid)
+            val draftRef = firestore.collection("pendingRegistrations").document(user.uid)
+            assertFalse(profileRef.get(Source.SERVER).await().exists())
+            assertEquals("III", draftRef.get(Source.SERVER).await().getString("suffix"))
+
+            val model = withContext(Dispatchers.Main) {
+                PostAuthViewModel(userProfileRepository = profiles).apply {
+                    bindCloudProfile(user.uid, user.displayName.orEmpty(), user.email.orEmpty())
+                }
+            }
+            try {
+                withTimeout(15_000) {
+                    while (!withContext(Dispatchers.Main) { model.state.userRole == UserRole.TRUSTED_CONTACT }) delay(50)
+                }
+                val profile = profileRef.get(Source.SERVER).await()
+                assertEquals("Mara", profile.getString("firstName"))
+                assertEquals("Luz", profile.getString("middleName"))
+                assertEquals("Santos", profile.getString("lastName"))
+                assertEquals("III", profile.getString("suffix"))
+                assertEquals("09000000000", profile.getString("phoneNumber"))
+                assertEquals(email, profile.getString("email"))
+                assertEquals("TRUSTED_CONTACT", profile.getString("userRole"))
+                assertFalse(draftRef.get(Source.SERVER).await().exists())
+                val code = checkNotNull(profile.getString("connectionCode"))
+                assertEquals("Mara Luz Santos III", firestore.collection("connectionCodes").document(code)
+                    .get(Source.SERVER).await().getString("displayName"))
+                assertEquals(code, profiles.ensureProfile(user.uid, "Different fallback", email))
+            } finally {
+                withContext(Dispatchers.Main) { model.clearForSignOut() }
+            }
+        } finally {
+            auth.signOut()
+        }
+    }
+
     private suspend fun AuthViewModel.awaitState(isReady: AuthViewModel.() -> Boolean) {
         withTimeout(25_000) {
             while (!withContext(Dispatchers.Main) {
@@ -139,5 +199,10 @@ class RegistrationBackendTest {
         } finally {
             connection.disconnect()
         }
+    }
+
+    companion object {
+        private val auth by lazy { FirebaseAuth.getInstance().apply { useEmulator("10.0.2.2", 9195) } }
+        private val firestore by lazy { FirebaseFirestore.getInstance().apply { useEmulator("10.0.2.2", 8185) } }
     }
 }

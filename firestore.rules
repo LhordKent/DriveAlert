@@ -124,9 +124,36 @@ service cloud.firestore {
           oldContactInvitation ? requestFields.concat(['driverName', 'driverEmail']) : requestFields);
     }
 
+    match /pendingRegistrations/{userId} {
+      function validDraft(data) {
+        return data.keys().hasAll(['firstName', 'middleName', 'lastName', 'suffix', 'phoneNumber'])
+          && data.keys().hasOnly(['firstName', 'middleName', 'lastName', 'suffix', 'phoneNumber'])
+          && data.firstName is string && data.firstName.size() > 0
+          && data.middleName is string
+          && data.lastName is string && data.lastName.size() > 0
+          && data.suffix is string
+          && data.phoneNumber is string && data.phoneNumber.matches('^[0-9]{11}$');
+      }
+      allow create, update: if request.auth != null && request.auth.uid == userId
+        && request.auth.token.email is string && !signedIn() && validDraft(request.resource.data);
+      allow get: if isSelf(userId);
+      allow delete: if isSelf(userId) && existsAfter(/databases/$(database)/documents/users/$(userId));
+      allow list: if false;
+    }
+
     match /users/{userId} {
+      function preservesRegistrationDraft() {
+        let path = /databases/$(database)/documents/pendingRegistrations/$(userId);
+        let data = request.resource.data;
+        return !exists(path) || matchesRegistrationDraft(data, get(path).data);
+      }
+      function matchesRegistrationDraft(profile, draft) {
+        return profile.firstName == draft.firstName && profile.lastName == draft.lastName
+          && profile.get('middleName', '') == draft.middleName && profile.get('suffix', '') == draft.suffix
+          && profile.phoneNumber == draft.phoneNumber && profile.userRole == 'TRUSTED_CONTACT';
+      }
       allow read: if isSelf(userId);
-      allow create: if isSelf(userId) && validProfile(request.resource.data, userId);
+      allow create: if isSelf(userId) && validProfile(request.resource.data, userId) && preservesRegistrationDraft();
       allow update: if isSelf(userId)
         && validProfile(request.resource.data, userId)
         && request.resource.data.uid == resource.data.uid

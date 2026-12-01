@@ -119,7 +119,7 @@ data class DriverVisionUiState(
     val accessoryMode: DriverAccessoryMode = DriverAccessoryMode.NONE,
     val visibilityIssue: VisibilityIssue? = null,
     val visibilityAcknowledgementRequired: VisibilityIssue? = null,
-    val debugWarningDelivery: WarningDeliveryStatus? = null,
+    val warningPreviewDelivery: WarningDeliveryStatus? = null,
     val lowLight: Boolean? = null,
     val ambientLuminance: Double? = null,
     val smoothedLuminance: Double? = null,
@@ -784,15 +784,17 @@ class DriverVisionRuntime @JvmOverloads constructor(
         } else onFinished()
     }
 
-    fun testWarningOutput(stage: WarningStage, sound: WarningSound, volume: PreferredVolume) {
+    fun previewWarningSound(sound: WarningSound, volume: PreferredVolume) {
         scope.launch {
             val device = activeDevice ?: return@launch
             if (!mayUse(device, continueSession = true)) { accessDenied(); return@launch }
-            val delivery = withSpeakerRequest { warningOutputGateway.activateSafely(stage.warningOutputCommand(sound, volume)) }
+            val delivery = withSpeakerRequest {
+                warningOutputGateway.activateSafely(WarningStage.STAGE_1.warningOutputCommand(sound, volume))
+            }
             mutableState.update {
                 it.copy(
-                    debugWarningDelivery = delivery,
-                    errorMessage = if (delivery == WarningDeliveryStatus.DELIVERED) null else "Speaker test failed.",
+                    warningPreviewDelivery = delivery,
+                    errorMessage = if (delivery == WarningDeliveryStatus.DELIVERED) null else "Speaker preview failed.",
                 )
             }
         }
@@ -1169,7 +1171,7 @@ class DriverVisionRuntime @JvmOverloads constructor(
                         effect.signs.none { it in detection.currentlyConfirmedSigns() }
                     ) return@launch
                     activateLoggedWarning(driverId, sessionId,
-                        effect.stage.warningOutputCommand(monitoringSound, monitoringVolume).copy(repeat = true),
+                        effect.warningOutputCommand(monitoringSound, monitoringVolume),
                     )
                 }
             }
@@ -1236,11 +1238,8 @@ class DriverVisionRuntime @JvmOverloads constructor(
             val startedAt = elapsedClock()
             val result = withSpeakerRequest { warningOutputGateway.activateSafely(command) }
             if (result == WarningDeliveryStatus.DELIVERED) {
-                cameraId?.let { stage3PlaybackGuard.accepted(it, command.stage, elapsedClock()) }
-                // Firmware reserves normal tracks for 2 s and mixed Stage 3 for
-                // 10 s after dequeuing. Include transport/loop scheduling margin.
-                monitoringController.speakerAccepted(sessionId,
-                    if (command.stage == WarningStage.STAGE_3) 10_300L else 2_300L)
+                cameraId?.let { stage3PlaybackGuard.accepted(it, command.cameraPlaybackStage, elapsedClock()) }
+                monitoringController.speakerAccepted(sessionId, command.speakerRepeatDelayMs)
             }
             if (BuildConfig.DEBUG) Log.d("DriveAlertSpeaker", "warning stage=${command.stage} repeat=${command.repeat} result=$result took=${elapsedClock() - startedAt}ms")
             requestId?.let { monitoringLogWriter?.result(driverId, sessionId, it, wallClock(), result) }
@@ -1491,8 +1490,8 @@ class DriverVisionViewModel(application: Application) : AndroidViewModel(applica
     fun stopMonitoring(interrupted: Boolean = false) =
         DriveAlertMonitoringService.stop(getApplication(), interrupted)
 
-    fun testWarningOutput(stage: WarningStage, sound: WarningSound, volume: PreferredVolume) =
-        runtime.testWarningOutput(stage, sound, volume)
+    fun previewWarningSound(sound: WarningSound, volume: PreferredVolume) =
+        runtime.previewWarningSound(sound, volume)
 
     fun continueWithDegradedMonitoring() = runtime.continueWithDegradedMonitoring()
     fun dismissVisibilityAcknowledgement() = runtime.dismissVisibilityAcknowledgement()

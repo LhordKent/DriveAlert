@@ -66,10 +66,10 @@ function pemToPkcs8(pem: string): ArrayBuffer {
   return Uint8Array.from(atob(normalized), (character) => character.charCodeAt(0)).buffer as ArrayBuffer
 }
 
-export async function serviceAccessToken(env: Env): Promise<string> {
+export async function serviceAccessToken(env: Env, signal?: AbortSignal): Promise<string> {
   if (!googleAccessToken || googleAccessToken.expiresAt <= Date.now() + 300_000) {
     googleAccessToken = await mintAccessToken(env.FIREBASE_CLIENT_EMAIL, env.FIREBASE_PRIVATE_KEY,
-      'https://www.googleapis.com/auth/datastore https://www.googleapis.com/auth/firebase.messaging')
+      'https://www.googleapis.com/auth/datastore https://www.googleapis.com/auth/firebase.messaging', signal)
   }
   return googleAccessToken.token
 }
@@ -92,7 +92,7 @@ export async function checkoutAccessToken(env: Env): Promise<string> {
   return paymentAccessToken.token
 }
 
-async function mintAccessToken(email: string, privateKey: string, scope: string) {
+async function mintAccessToken(email: string, privateKey: string, scope: string, signal?: AbortSignal) {
   const now = Date.now()
   const nowSeconds = Math.floor(now / 1000)
   const header = base64UrlEncode(encoder.encode(JSON.stringify({ alg: 'RS256', typ: 'JWT' })))
@@ -110,6 +110,7 @@ async function mintAccessToken(email: string, privateKey: string, scope: string)
   const assertion = `${header}.${claim}.${base64UrlEncode(signature)}`
   const response = await fetch('https://oauth2.googleapis.com/token', {
     method: 'POST',
+    signal,
     headers: { 'content-type': 'application/x-www-form-urlencoded' },
     body: new URLSearchParams({ grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer', assertion }),
   })

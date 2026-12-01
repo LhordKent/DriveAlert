@@ -52,10 +52,15 @@ import com.lhordkent.drivealert.ui.theme.TextPrimary
 import com.lhordkent.drivealert.ui.theme.TextSecondary
 import kotlinx.coroutines.CancellationException
 import java.time.format.DateTimeFormatter
+import java.time.format.DateTimeFormatterBuilder
 import java.time.format.FormatStyle
 
 internal val sharedAlertDateTimeFormatter: DateTimeFormatter
-    get() = DateTimeFormatter.ofLocalizedDateTime(FormatStyle.MEDIUM, FormatStyle.SHORT)
+    get() = DateTimeFormatterBuilder()
+        .appendLocalized(FormatStyle.MEDIUM, null)
+        .appendLiteral(", ")
+        .appendPattern("h:mm a")
+        .toFormatter()
 
 @Composable
 fun DriverContactsScreen(

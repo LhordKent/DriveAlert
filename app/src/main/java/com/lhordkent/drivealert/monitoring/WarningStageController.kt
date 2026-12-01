@@ -34,7 +34,18 @@ data class WarningOutputCommand(
     val volume: PreferredVolume,
     val spokenAdvisory: String?,
     val repeat: Boolean = false,
-)
+) {
+    // The camera protocol uses stages to select tracks. A Stage 3 alarm-only
+    // repeat uses the same track as Stage 1 while the monitoring stage stays 3.
+    internal val cameraPlaybackStage: WarningStage
+        get() = if (stage == WarningStage.STAGE_3 && spokenAdvisory == null) WarningStage.STAGE_1 else stage
+
+    // Include transport and loop scheduling margin over the firmware guard.
+    internal val speakerRepeatDelayMs: Long
+        get() = if (cameraPlaybackStage == WarningStage.STAGE_3) STAGE_3_SPEECH_GUARD_MS else 2_300L
+}
+
+internal const val STAGE_3_SPEECH_GUARD_MS = 10_300L
 
 fun interface WarningOutputGateway {
     suspend fun activate(command: WarningOutputCommand): WarningDeliveryStatus
@@ -256,8 +267,17 @@ class MonitoringSessionController(
         val due = warningRepeater.update(now, currentlyConfirmedSigns)
         if (effects.any { it is MonitoringEffect.ActivateWarning }) {
             warningRepeater.warningActivated(now)
-        } else if (due.isNotEmpty()) {
-            state.currentStage?.let { effects += MonitoringEffect.RepeatWarning(it, due) }
+        } else {
+            val stage = state.currentStage
+            val eyeClosure = VisibleSign.PROLONGED_EYE_CLOSURE
+            // A yawn or nod reminder must not start another speech track while
+            // the driver's eyes are still closed and need the faster alarm.
+            val reminderSigns = if (stage == WarningStage.STAGE_3 && eyeClosure in currentlyConfirmedSigns) {
+                due.filterTo(linkedSetOf()) { it == eyeClosure }
+            } else due
+            if (stage != null && reminderSigns.isNotEmpty()) {
+                effects += MonitoringEffect.RepeatWarning(stage, reminderSigns)
+            }
         }
         return effects
     }
@@ -335,5 +355,14 @@ fun WarningStage.warningOutputCommand(sound: WarningSound, volume: PreferredVolu
     volume = volume,
     spokenAdvisory = if (this == WarningStage.STAGE_1) null else REST_ADVISORY,
 )
+
+internal fun MonitoringEffect.RepeatWarning.warningOutputCommand(sound: WarningSound, volume: PreferredVolume): WarningOutputCommand {
+    val command = stage.warningOutputCommand(sound, volume)
+    return if (stage == WarningStage.STAGE_3 && VisibleSign.PROLONGED_EYE_CLOSURE in signs) {
+        command.copy(spokenAdvisory = null, repeat = true)
+    } else {
+        command.copy(repeat = true)
+    }
+}
 
 const val REST_ADVISORY = "DriveAlert recommends stopping in a safe place and taking a rest."

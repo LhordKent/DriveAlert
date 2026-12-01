@@ -1,6 +1,8 @@
-import { describe, expect, it } from 'vitest'
-import { contentFor } from './fcm'
-import type { StageRecord } from './types'
+import { describe, expect, it, vi } from 'vitest'
+import { contentFor, sendFcm } from './fcm'
+import type { Env, StageRecord } from './types'
+
+vi.mock('./auth', () => ({ serviceAccessToken: async () => 'test-access' }))
 
 const transition: StageRecord = {
   id: 'record-1',
@@ -26,5 +28,44 @@ describe('notification policy', () => {
     ])
     expect(result).toMatchObject({ audible: true, priority: 'HIGH' })
     expect(result.body).toContain('2 Stage 3 updates')
+  })
+
+  it('labels a delayed event in Manila time', () => {
+    const periodStartedAtMs = Date.parse('2026-12-01T02:00:00Z')
+    const result = contentFor('Alex', [{ ...transition, periodStartedAtMs, uploadedAtMs: periodStartedAtMs + 360_000 }])
+    expect(result.body).toContain('10:00 AM Manila time')
+    expect(result.body).not.toContain('2:00 AM')
+  })
+
+  it('labels both dates when the summary crosses midnight in Manila', () => {
+    const first = Date.parse('2026-12-01T15:59:00Z')
+    const last = Date.parse('2026-12-01T16:01:00Z')
+    const result = contentFor('Alex', [
+      { ...transition, periodStartedAtMs: first, uploadedAtMs: last },
+      { ...transition, id: 'record-2', periodStartedAtMs: last, uploadedAtMs: last },
+    ])
+    expect(result.body).toContain('Dec 1, 11:59 PM–Dec 2, 12:01 AM Manila time')
+  })
+
+  it('passes the delivery ID through to Android and keeps the legacy payload fields', async () => {
+    const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(new Response(null, { status: 200 }))
+    vi.stubGlobal('fetch', fetch)
+    try {
+      const env = { FIREBASE_PROJECT_ID: 'test' } as Env
+      const text = contentFor('Alex', [transition])
+      expect(await sendFcm(env, 'installation-token', 'driver', 'contact', text, 'test-delivery')).toBe('SENT')
+      const [, request] = fetch.mock.calls[0]
+      expect(request?.signal).toBeInstanceOf(AbortSignal)
+      expect(JSON.parse(String(request?.body))).toEqual({
+        message: {
+          token: 'installation-token',
+          data: { driverUid: 'driver', recipientUid: 'contact', deliveryId: 'test-delivery',
+            title: text.title, body: text.body, audible: 'true' },
+          android: { priority: 'HIGH' },
+        },
+      })
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 })

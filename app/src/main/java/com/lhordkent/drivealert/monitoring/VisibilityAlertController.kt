@@ -87,8 +87,9 @@ class VisibilityAlertController(
     private val lowerFaceDelayMs: Long = 3_000L,
     private val faceUnavailableDelayMs: Long = 3_000L,
     private val recoveryDelayMs: Long = 2_000L,
-    private val reminderIntervalMs: Long = 30_000L,
+    private val reminderIntervalMs: Long = 15_000L,
     private val lightingDelayMs: Long = 3_000L,
+    private val lightingReminderIntervalMs: Long = 30_000L,
 ) {
     private var activeIssue: VisibilityIssue? = null
     private var candidateStartedAtMs: Long? = null
@@ -112,6 +113,7 @@ class VisibilityAlertController(
         require(recoveryDelayMs >= 0L)
         require(reminderIntervalMs > 0L)
         require(lightingDelayMs >= 0L)
+        require(lightingReminderIntervalMs > 0L)
     }
 
     fun update(
@@ -164,17 +166,18 @@ class VisibilityAlertController(
             VisibilityIssue.INSUFFICIENT_LIGHTING -> lightingDelayMs
         }
         val startedAt = checkNotNull(candidateStartedAtMs)
+        val repeatInterval = if (issue == VisibilityIssue.INSUFFICIENT_LIGHTING) lightingReminderIntervalMs else reminderIntervalMs
         if (!notified && evidenceAtMs - startedAt >= requiredDelay) {
             notified = true
             lastReportedIssue = issue
             // A changed attribution is still the same uninterrupted visibility
             // problem. Update its UI, but do not restart spoken reminders.
-            val announce = lastNotifiedAtMs?.let { evidenceAtMs - it >= reminderIntervalMs } ?: true
+            val announce = lastNotifiedAtMs?.let { evidenceAtMs - it >= repeatInterval } ?: true
             if (announce) lastNotifiedAtMs = evidenceAtMs
             return listOf(VisibilityAlertEffect.Notify(issue, announce))
         }
         val lastNotified = lastNotifiedAtMs
-        if (notified && lastNotified != null && evidenceAtMs - lastNotified >= reminderIntervalMs) {
+        if (notified && lastNotified != null && evidenceAtMs - lastNotified >= repeatInterval) {
             lastNotifiedAtMs = evidenceAtMs
             lastReportedIssue = issue
             return listOf(VisibilityAlertEffect.Notify(issue))

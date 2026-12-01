@@ -141,9 +141,10 @@ it.skipIf(!useEmulators)('shares contact details only after a rule-checked invit
       return response.json()
     }
     expect(await numbersAs(driver.uid)).toEqual({ details: [{ accessId, phoneNumber: storedNumber }] })
-    expect(await numbersAs(contact.uid)).toEqual({ details: [] })
+    expect(await numbersAs(contact.uid)).toEqual({ details: [{ accessId, primaryDriverEmail: driver.email }] })
     expect((await patch(`deviceDriverAccess/${accessId}`, { status: string('REMOVED') }, 'owner', '?updateMask.fieldPaths=status')).ok).toBe(true)
     expect(await numbersAs(driver.uid)).toEqual({ details: [] })
+    expect(await numbersAs(contact.uid)).toEqual({ details: [] })
     const deviceRequest = (action: 'device-lookup' | 'device-resolve', body: object, user = driver) =>
       trustedContactEmailRequest(new Request('http://worker.test', {
         method: 'POST',

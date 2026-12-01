@@ -62,6 +62,10 @@ class FirestoreUserProfileRepository(
                 return firestore.runTransaction { transaction ->
                     val userReference = users.document(uid)
                     val userSnapshot = transaction.get(userReference)
+                    val draft = if (userSnapshot.exists()) null else {
+                        transaction.get(firestore.collection("pendingRegistrations").document(uid))
+                            .takeIf(DocumentSnapshot::exists)
+                    }
                     val existingCode = userSnapshot.getString("connectionCode")
                         ?.let(ConnectionCode::normalize)
                         ?.takeIf(ConnectionCode::isValid)
@@ -86,15 +90,24 @@ class FirestoreUserProfileRepository(
                         profileValues["lastName"] = ""
                         profileValues["registeredAt"] = FieldValue.serverTimestamp()
                         profileValues["deactivatedAt"] = null
+                        if (draft != null) {
+                            profileValues["firstName"] = draft.getString("firstName").orEmpty()
+                            profileValues["lastName"] = draft.getString("lastName").orEmpty()
+                            profileValues["phoneNumber"] = draft.getString("phoneNumber").orEmpty()
+                            draft.getString("middleName")?.takeIf(String::isNotBlank)?.let { profileValues["middleName"] = it }
+                            draft.getString("suffix")?.takeIf(String::isNotBlank)?.let { profileValues["suffix"] = it }
+                            profileValues["userRole"] = UserRole.TRUSTED_CONTACT.name
+                        }
                     }
                     transaction.set(userReference, profileValues, SetOptions.merge())
                     val codeValues = mutableMapOf<String, Any?>(
                         "ownerUserId" to uid,
-                        "displayName" to userSnapshot.toDisplayName().ifBlank { fallbackName },
+                        "displayName" to (draft ?: userSnapshot).toDisplayName().ifBlank { fallbackName },
                         "active" to true,
                     )
                     if (!codeSnapshot.exists()) codeValues["createdAt"] = FieldValue.serverTimestamp()
                     transaction.set(codeReference, codeValues, SetOptions.merge())
+                    if (draft != null) transaction.delete(draft.reference)
                     code
                 }.await()
             } catch (error: IllegalStateException) {

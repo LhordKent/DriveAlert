@@ -61,7 +61,7 @@ fun MonitoringLogEvent.logEvidence(): String = when (kind) {
         "UNAVAILABLE" -> "Hardware unavailable · command not accepted"
         "UNKNOWN_INTERRUPTED" -> "Result unknown · request interrupted"
         else -> "Waiting for ESP32 response"
-    } + (responseAt?.let { "\n${if (result == "UNKNOWN_INTERRUPTED") "Recorded" else "Response"} ${logDate(it, "HH:mm:ss.SSS")} · ${seconds((it - occurredAt).coerceAtLeast(0))}" } ?: "")
+    } + (responseAt?.let { "\n${if (result == "UNKNOWN_INTERRUPTED") "Recorded" else "Response"} ${logDate(it, "h:mm:ss.SSS a")} · ${seconds((it - occurredAt).coerceAtLeast(0))}" } ?: "")
     "INTERRUPTED" -> "Recorded when the app detected the interruption; the exact stop time may be unknown."
     "RECOVERED" -> "Events while the app was unavailable may be missing."
     else -> ""
@@ -160,7 +160,7 @@ fun MonitoringLogsScreen(uid: String, repository: MonitoringLogRepository, write
                             Text(date, color = TextSecondary, style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 24.dp, bottom = 6.dp))
                         }
                         item(log.sessionId) {
-                            SettingsRow(if (log.endedAt == null) "Current session · ${logDate(log.startedAt, "HH:mm")}" else "${logDate(log.startedAt, "HH:mm")} – ${logDate(log.endedAt, "HH:mm")}",
+                            SettingsRow(if (log.endedAt == null) "Current session · ${logDate(log.startedAt, "h:mm a")}" else "${logDate(log.startedAt, "h:mm a")} – ${logDate(log.endedAt, "h:mm a")}",
                                 { sessionId = log.sessionId }, supportingText = if (log.endedAt == null) "In progress · open live log" else "${log.status.lowercase().replaceFirstChar(Char::uppercase)} · ${seconds((log.endedAt - log.startedAt).coerceAtLeast(0))}")
                             HorizontalDivider(color = Border)
                         }
@@ -172,7 +172,7 @@ fun MonitoringLogsScreen(uid: String, repository: MonitoringLogRepository, write
                         else if (header == null) Text("This session log is no longer available.", color = TextSecondary)
                         header?.let { log ->
                             Text(logDate(log.startedAt, "d MMM yyyy"), style = MaterialTheme.typography.headlineSmall, color = TextPrimary)
-                            Text("Started ${logDate(log.startedAt, "HH:mm:ss")}\n${log.endedAt?.let { "${if (log.status == "INTERRUPTED") "Interruption recorded" else "Ended"} ${logDate(it, "HH:mm:ss")} · ${seconds((it - log.startedAt).coerceAtLeast(0))}" } ?: "In progress · updates live"}", color = TextSecondary, modifier = Modifier.padding(vertical = 12.dp))
+                            Text("Started ${logDate(log.startedAt, "h:mm:ss a")}\n${log.endedAt?.let { "${if (log.status == "INTERRUPTED") "Interruption recorded" else "Ended"} ${logDate(it, "h:mm:ss a")} · ${seconds((it - log.startedAt).coerceAtLeast(0))}" } ?: "In progress · updates live"}", color = TextSecondary, modifier = Modifier.padding(vertical = 12.dp))
                             if (log.recordingGap) Text("Incomplete log · some events could not be recorded.", color = DriveRed, modifier = Modifier.padding(bottom = 12.dp))
                             Text("Timeline", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
                             if (log.endedAt != null) TextButton(onClick = { confirmation = "delete" }, enabled = !busy) { Text("Delete session log", color = DriveRed) }
@@ -207,7 +207,7 @@ fun MonitoringLogsScreen(uid: String, repository: MonitoringLogRepository, write
 @Composable
 fun MonitoringLogEventRow(event: MonitoringLogEvent) {
     Column(Modifier.fillMaxWidth().padding(vertical = 16.dp)) {
-        Text(logDate(event.occurredAt, "HH:mm:ss.SSS"), style = MaterialTheme.typography.labelMedium, color = TextSecondary)
+        Text(logDate(event.occurredAt, "h:mm:ss.SSS a"), style = MaterialTheme.typography.labelMedium, color = TextSecondary)
         Text(event.logTitle(), style = MaterialTheme.typography.titleMedium, color = TextPrimary, modifier = Modifier.padding(top = 4.dp))
         val evidence = event.logEvidence()
         if (evidence.isNotEmpty()) Text(evidence, style = MaterialTheme.typography.bodyMedium, color = TextSecondary, modifier = Modifier.padding(top = 8.dp))

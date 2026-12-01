@@ -6,6 +6,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performImeAction
@@ -62,7 +63,9 @@ class DeviceConnectionKeyboardTest {
                 )
             }
         }
-        compose.onNodeWithText("Cancel").performClick()
+        if (compose.onAllNodesWithText("Cancel").fetchSemanticsNodes().isNotEmpty()) {
+            compose.onNodeWithText("Cancel").performClick()
+        }
         compose.waitUntil(5_000) { compose.activity.window.decorView.hasWindowFocus() }
         val ssid = compose.onNodeWithText("Wi-Fi or hotspot SSID")
         val password = compose.onNodeWithText("Wi-Fi password")

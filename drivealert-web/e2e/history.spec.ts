@@ -5,6 +5,8 @@ import { addStageRecord, approveTrustedRequest, clearEmulators, createEmulatorUs
 
 const day = 86_400_000
 const address = process.env.FIRESTORE_EMULATOR_HOST || '127.0.0.1:8080'
+const twelveHourTime = /\b(?:[1-9]|1[0-2]):\d{2}\s+[ap]m$/i
+test.use({ locale: 'en-GB', timezoneId: 'Asia/Manila' })
 test.beforeEach(async () => clearEmulators())
 test.afterEach(async () => disposeFixtureApps())
 
@@ -55,7 +57,10 @@ test('retention expires original events, persists after reload, updates badges a
   await page.goto(`/drivers/${driver.uid}/records/old`)
   await expect(page.getByRole('heading', { name: 'Record not found' })).toBeVisible()
   expect((await getDoc(doc(driver.firestore, 'users', driver.uid, 'stageSyncRecords', 'old'))).exists()).toBe(true)
+  await page.goto(`/drivers/${driver.uid}`)
+  await expect(page.getByRole('list', { name: 'Shared alerts' }).getByText(twelveHourTime)).toBeVisible()
   await page.goto(`/drivers/${driver.uid}/records/recent`)
+  await expect(page.getByText('Alert time', { exact: true }).locator('..').getByText(twelveHourTime)).toBeVisible()
   await page.getByRole('button', { name: 'Delete record', exact: true }).click()
   await page.getByRole('alertdialog').getByRole('button', { name: 'Delete record', exact: true }).click()
   await expect(page.getByRole('heading', { name: 'Record not found' })).toBeVisible()

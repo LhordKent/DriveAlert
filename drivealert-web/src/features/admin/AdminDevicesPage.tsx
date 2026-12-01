@@ -7,6 +7,7 @@ import { Brand } from '../../components/Brand'
 import { Button } from '../../components/Button'
 import { PageHeader } from '../../components/PageHeader'
 import { EmptyState, ErrorState, InlineError, PageSkeleton } from '../../components/PageState'
+import { dateTimeFormatter } from '../../lib/date'
 import { PortalError } from '../../models/domain'
 import { adminRepository } from '../../repositories/adminRepository'
 import { authRepository } from '../../repositories/authRepository'
@@ -152,9 +153,7 @@ export function AdminDevicePage() {
   </>
 }
 
-const manilaDate = new Intl.DateTimeFormat('en-PH', {
-  timeZone: 'Asia/Manila', dateStyle: 'medium', timeStyle: 'short',
-})
+const manilaDate = dateTimeFormatter('en-PH', 'Asia/Manila')
 
 function AdminSandboxPayments({ deviceId, mainDriver }: { deviceId: string; mainDriver: string }) {
   const [pageToken, setPageToken] = useState('')

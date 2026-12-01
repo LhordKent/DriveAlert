@@ -2,10 +2,16 @@ import type { Timestamp } from 'firebase/firestore'
 
 export function formatDateTime(value: Timestamp | null | undefined, fallback = 'Not available'): string {
   if (!value) return fallback
-  return new Intl.DateTimeFormat(undefined, {
+  return dateTimeFormatter().format(value.toDate())
+}
+
+export function dateTimeFormatter(locale?: string, timeZone?: string): Intl.DateTimeFormat {
+  return new Intl.DateTimeFormat(locale, {
     dateStyle: 'medium',
     timeStyle: 'short',
-  }).format(value.toDate())
+    hourCycle: 'h12',
+    timeZone,
+  })
 }
 
 export function formatRelativeTime(value: Timestamp | null | undefined, now = Date.now()): string {

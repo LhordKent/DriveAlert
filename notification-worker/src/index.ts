@@ -11,6 +11,7 @@ const ID_PATTERN = /^[A-Za-z0-9:_-]{1,160}$/
 const MAX_CHUNKS = 25
 const MAX_RECORDS_PER_CHUNK = 20
 const COMPLETED_RETENTION_MS = 30 * 24 * 60 * 60 * 1000
+const DELIVERY_LEASE_MS = 30_000
 
 function json(status: number, value: Record<string, unknown>): Response {
   return Response.json(value, { status, headers: { 'cache-control': 'no-store' } })
@@ -59,36 +60,104 @@ async function deleteDevice(request: Request, env: Env, uid: string): Promise<Re
   return json(200, { status: 'DELETED' })
 }
 
-async function storeChunk(env: Env, uid: string, body: DispatchRequest): Promise<Response | null> {
-  const group = await env.DB.prepare('SELECT driver_uid,chunk_count,status FROM dispatch_groups WHERE group_id = ?')
-    .bind(body.dispatchGroupId).first<{ driver_uid: string; chunk_count: number; status: string }>()
-  if (group && (group.driver_uid !== uid || group.chunk_count !== body.chunkCount)) return json(409, { status: 'GROUP_CONFLICT' })
-  const existing = await env.DB.prepare('SELECT batch_id,record_ids_json FROM dispatch_chunks WHERE group_id = ? AND chunk_index = ?')
-    .bind(body.dispatchGroupId, body.chunkIndex).first<{ batch_id: string; record_ids_json: string }>()
-  const recordJson = JSON.stringify(body.recordIds)
-  if (existing) {
-    if (existing.batch_id !== body.batchId || existing.record_ids_json !== recordJson) return json(409, { status: 'CHUNK_CONFLICT' })
-    return null
+async function existingChunk(env: Env, uid: string, body: DispatchRequest): Promise<true | Response | null> {
+  const stored = await env.DB.prepare(`SELECT g.driver_uid,g.chunk_count,c.batch_id,c.record_ids_json FROM dispatch_groups g
+      LEFT JOIN dispatch_chunks c ON c.group_id=g.group_id AND c.chunk_index=? WHERE g.group_id=?`)
+    .bind(body.chunkIndex, body.dispatchGroupId)
+    .first<{ driver_uid: string; chunk_count: number; batch_id: string | null; record_ids_json: string | null }>()
+  if (!stored) return null
+  if (stored.driver_uid !== uid || stored.chunk_count !== body.chunkCount) return json(409, { status: 'GROUP_CONFLICT' })
+  if (stored.batch_id === null) return null
+  if (stored.batch_id !== body.batchId || stored.record_ids_json !== JSON.stringify(body.recordIds)) {
+    return json(409, { status: 'CHUNK_CONFLICT' })
   }
+  return true
+}
+
+async function storeChunk(env: Env, uid: string, body: DispatchRequest): Promise<Response | null> {
+  const existing = await existingChunk(env, uid, body)
+  if (existing) return existing === true ? null : existing
+  const recordJson = JSON.stringify(body.recordIds)
   const validated = await Promise.all(body.recordIds.map((recordId) => readStageRecord(env, uid, recordId)))
   const duplicatePlaceholders = body.recordIds.map(() => '?').join(',')
-  const duplicate = await env.DB.prepare(`SELECT record_id FROM dispatch_records WHERE group_id = ? AND record_id IN (${duplicatePlaceholders}) LIMIT 1`)
+  const findDuplicate = () => env.DB.prepare(`SELECT record_id FROM dispatch_records WHERE group_id = ? AND record_id IN (${duplicatePlaceholders}) LIMIT 1`)
     .bind(body.dispatchGroupId, ...body.recordIds).first()
-  if (duplicate) return json(409, { status: 'DUPLICATE_RECORD' })
+  if (await findDuplicate()) {
+    const replay = await existingChunk(env, uid, body)
+    return replay === true ? null : replay ?? json(409, { status: 'DUPLICATE_RECORD' })
+  }
   const statements = [
     env.DB.prepare(`INSERT OR IGNORE INTO dispatch_groups(group_id,driver_uid,chunk_count,status,created_at)
       VALUES(?,?,?,'RECEIVING',?)`).bind(body.dispatchGroupId, uid, body.chunkCount, Date.now()),
-    env.DB.prepare('INSERT INTO dispatch_chunks(group_id,chunk_index,batch_id,record_ids_json) VALUES(?,?,?,?)')
-      .bind(body.dispatchGroupId, body.chunkIndex, body.batchId, recordJson),
+    // Abort the batch if a concurrent request created this group for a different driver or chunk count.
+    env.DB.prepare(`INSERT INTO dispatch_chunks(group_id,chunk_index,batch_id,record_ids_json)
+      VALUES((SELECT group_id FROM dispatch_groups WHERE group_id=? AND driver_uid=? AND chunk_count=?),?,?,?)`)
+      .bind(body.dispatchGroupId, uid, body.chunkCount, body.chunkIndex, body.batchId, recordJson),
     ...validated.map((record) => env.DB.prepare(`INSERT INTO dispatch_records
       (group_id,record_id,record_type,period_started_at,uploaded_at) VALUES(?,?,?,?,?)`)
       .bind(body.dispatchGroupId, record.id, record.type, record.periodStartedAtMs, record.uploadedAtMs)),
   ]
-  await env.DB.batch(statements)
+  try {
+    await env.DB.batch(statements)
+  } catch (error) {
+    const replay = await existingChunk(env, uid, body)
+    if (replay) return replay === true ? null : replay
+    if (await findDuplicate()) return json(409, { status: 'DUPLICATE_RECORD' })
+    throw error
+  }
   return null
 }
 
+type DeliveryTarget = { trusted_uid: string; installation_id: string }
+
+async function sendDelivery(
+  env: Env, groupId: string, driverUid: string, delivery: DeliveryTarget, driverName: string, records: StageRecord[],
+) {
+  const identity = [groupId, delivery.trusted_uid, delivery.installation_id] as const
+  const leaseId = crypto.randomUUID()
+  const now = Date.now()
+  const claimed = await env.DB.prepare(`UPDATE device_deliveries SET lease_id=?,lease_until=?
+      WHERE group_id=? AND trusted_uid=? AND installation_id=? AND status='PENDING'
+        AND (lease_until IS NULL OR lease_until<=?)
+        AND EXISTS (SELECT 1 FROM installations i WHERE i.installation_id=device_deliveries.installation_id AND i.user_id=device_deliveries.trusted_uid)
+      RETURNING (SELECT i.fcm_token FROM installations i
+        WHERE i.installation_id=device_deliveries.installation_id AND i.user_id=device_deliveries.trusted_uid) AS fcm_token`)
+    .bind(leaseId, now + DELIVERY_LEASE_MS, ...identity, now).first<{ fcm_token: string }>()
+  if (!claimed) return
+
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify([driverUid, ...identity])))
+  const deliveryId = Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('')
+  let result: Awaited<ReturnType<typeof sendFcm>>
+  try {
+    result = await sendFcm(env, claimed.fcm_token, driverUid, delivery.trusted_uid, contentFor(driverName, records), deliveryId)
+  } catch {
+    // A timeout or dropped connection can happen after FCM accepted the message.
+    result = 'RETRY'
+  }
+  if (result === 'INVALID') {
+    await env.DB.batch([
+      env.DB.prepare(`DELETE FROM installations WHERE installation_id=? AND user_id=? AND fcm_token=?
+        AND EXISTS (SELECT 1 FROM device_deliveries WHERE group_id=? AND trusted_uid=? AND installation_id=? AND lease_id=?)`)
+        .bind(delivery.installation_id, delivery.trusted_uid, claimed.fcm_token, ...identity, leaseId),
+      env.DB.prepare(`UPDATE device_deliveries SET status=CASE WHEN EXISTS
+          (SELECT 1 FROM installations i WHERE i.installation_id=device_deliveries.installation_id AND i.user_id=device_deliveries.trusted_uid)
+          THEN 'PENDING' ELSE 'TERMINAL' END,
+        attempts=attempts+1,last_error='INVALID_TOKEN',updated_at=?,lease_id=NULL,lease_until=NULL
+        WHERE group_id=? AND trusted_uid=? AND installation_id=? AND lease_id=?`)
+        .bind(Date.now(), ...identity, leaseId),
+    ])
+    return
+  }
+  await env.DB.prepare(`UPDATE device_deliveries SET status=?,attempts=attempts+1,last_error=?,updated_at=?,lease_id=NULL,lease_until=NULL
+      WHERE group_id=? AND trusted_uid=? AND installation_id=? AND lease_id=?`)
+    .bind(result === 'SENT' ? 'SENT' : 'PENDING', result === 'SENT' ? null : 'FCM_RETRY', Date.now(), ...identity, leaseId).run()
+}
+
 async function finalizeGroup(env: Env, uid: string, body: DispatchRequest): Promise<Response> {
+  const completedGroup = () => env.DB.prepare('SELECT status FROM dispatch_groups WHERE group_id=? AND completed_at IS NOT NULL')
+    .bind(body.dispatchGroupId).first<{ status: string }>()
+  const completed = await completedGroup()
+  if (completed) return json(200, completed)
   const chunkCount = await env.DB.prepare('SELECT COUNT(*) AS count FROM dispatch_chunks WHERE group_id = ?')
     .bind(body.dispatchGroupId).first<{ count: number }>()
   if ((chunkCount?.count ?? 0) < body.chunkCount) return json(202, { status: 'AWAITING_CHUNKS' })
@@ -106,59 +175,47 @@ async function finalizeGroup(env: Env, uid: string, body: DispatchRequest): Prom
   if (records.length === 0) return json(400, { status: 'EMPTY_GROUP' })
 
   const connections = await approvedConnections(env, uid)
+  const eligible = new Map<string, { driverName: string; records: StageRecord[] }>()
   for (const connection of connections) {
-    if (!records.some((record) => connection.approvedAtMs <= record.periodStartedAtMs)) continue
-    const devices = await env.DB.prepare('SELECT installation_id FROM installations WHERE user_id = ? ORDER BY updated_at DESC')
-      .bind(connection.trustedUid).all<{ installation_id: string }>()
-    if (devices.results.length) await env.DB.batch(devices.results.map((device) => env.DB.prepare(`INSERT OR IGNORE INTO device_deliveries
-      (group_id,trusted_uid,installation_id,status,attempts,updated_at) VALUES(?,?,?,'PENDING',0,?)`)
-      .bind(body.dispatchGroupId, connection.trustedUid, device.installation_id, Date.now())))
+    const candidateRecords = records.filter((record) => connection.approvedAtMs <= record.periodStartedAtMs)
+    if (candidateRecords.length === 0) continue
+    eligible.set(connection.trustedUid, { driverName: connection.driverName, records: candidateRecords })
+    await env.DB.prepare(`INSERT OR IGNORE INTO device_deliveries (group_id,trusted_uid,installation_id,updated_at)
+      SELECT g.group_id,i.user_id,i.installation_id,? FROM installations i JOIN dispatch_groups g ON g.group_id=?
+      WHERE i.user_id=? AND g.completed_at IS NULL`)
+      .bind(Date.now(), body.dispatchGroupId, connection.trustedUid).run()
   }
 
   // A pending delivery whose installation was deleted (sign-out, token reuse, pruning, INVALID token)
   // or re-registered to another account can never be sent. Close it so the group can finish.
-  await env.DB.prepare(`UPDATE device_deliveries SET status='TERMINAL',last_error='INSTALLATION_REMOVED',updated_at=?
-      WHERE group_id=? AND status='PENDING' AND NOT EXISTS
+  const now = Date.now()
+  await env.DB.prepare(`UPDATE device_deliveries SET status='TERMINAL',last_error='INSTALLATION_REMOVED',updated_at=?,lease_id=NULL,lease_until=NULL
+      WHERE group_id=? AND status='PENDING' AND (lease_until IS NULL OR lease_until<=?) AND NOT EXISTS
       (SELECT 1 FROM installations i WHERE i.installation_id=device_deliveries.installation_id AND i.user_id=device_deliveries.trusted_uid)`)
-    .bind(Date.now(), body.dispatchGroupId).run()
+    .bind(now, body.dispatchGroupId, now).run()
 
-  const deliveries = await env.DB.prepare(`SELECT d.trusted_uid,d.installation_id,i.fcm_token
-      FROM device_deliveries d JOIN installations i ON i.installation_id=d.installation_id AND i.user_id=d.trusted_uid
-      WHERE d.group_id=? AND d.status='PENDING' LIMIT 20`)
-    .bind(body.dispatchGroupId).all<{ trusted_uid: string; installation_id: string; fcm_token: string }>()
+  const deliveries = await env.DB.prepare(`SELECT trusted_uid,installation_id FROM device_deliveries
+      WHERE group_id=? AND status='PENDING' AND (lease_until IS NULL OR lease_until<=?) LIMIT 20`)
+    .bind(body.dispatchGroupId, now).all<DeliveryTarget>()
   for (const delivery of deliveries.results) {
-    const connection = connections.find((candidate) => candidate.trustedUid === delivery.trusted_uid)
-    if (!connection) {
-      await env.DB.prepare(`UPDATE device_deliveries SET status='TERMINAL',last_error='NO_APPROVED_CONTACT',updated_at=?
-        WHERE group_id=? AND trusted_uid=? AND installation_id=?`)
-        .bind(Date.now(), body.dispatchGroupId, delivery.trusted_uid, delivery.installation_id).run()
+    const current = eligible.get(delivery.trusted_uid)
+    if (!current) {
+      const checkedAt = Date.now()
+      await env.DB.prepare(`UPDATE device_deliveries SET status='TERMINAL',last_error='NO_ELIGIBLE_RECORDS',updated_at=?,lease_id=NULL,lease_until=NULL
+        WHERE group_id=? AND trusted_uid=? AND installation_id=? AND status='PENDING' AND (lease_until IS NULL OR lease_until<=?)`)
+        .bind(checkedAt, body.dispatchGroupId, delivery.trusted_uid, delivery.installation_id, checkedAt).run()
       continue
     }
-    const eligibleRecords = records.filter((record) => connection.approvedAtMs <= record.periodStartedAtMs)
-    const result = await sendFcm(env, delivery.fcm_token, uid, delivery.trusted_uid, contentFor(connection.driverName, eligibleRecords))
-    if (result === 'INVALID') {
-      await env.DB.batch([
-        env.DB.prepare('DELETE FROM installations WHERE installation_id=?').bind(delivery.installation_id),
-        env.DB.prepare(`UPDATE device_deliveries SET status='TERMINAL',attempts=attempts+1,last_error='INVALID_TOKEN',updated_at=?
-          WHERE group_id=? AND trusted_uid=? AND installation_id=?`)
-          .bind(Date.now(), body.dispatchGroupId, delivery.trusted_uid, delivery.installation_id),
-      ])
-    } else {
-      await env.DB.prepare(`UPDATE device_deliveries SET status=?,attempts=attempts+1,last_error=?,updated_at=?
-        WHERE group_id=? AND trusted_uid=? AND installation_id=?`)
-        .bind(result === 'SENT' ? 'SENT' : 'PENDING', result === 'SENT' ? null : 'FCM_RETRY', Date.now(),
-          body.dispatchGroupId, delivery.trusted_uid, delivery.installation_id).run()
-    }
+    await sendDelivery(env, body.dispatchGroupId, uid, delivery, current.driverName, current.records)
   }
 
-  const pending = await env.DB.prepare("SELECT COUNT(*) AS count FROM device_deliveries WHERE group_id=? AND status='PENDING'")
-    .bind(body.dispatchGroupId).first<{ count: number }>()
-  const total = await env.DB.prepare('SELECT COUNT(*) AS count FROM device_deliveries WHERE group_id=?')
-    .bind(body.dispatchGroupId).first<{ count: number }>()
-  if ((pending?.count ?? 0) > 0) return json(202, { status: 'DELIVERY_RETRY' })
-  await env.DB.prepare("UPDATE dispatch_groups SET status=?,completed_at=? WHERE group_id=?")
-    .bind((total?.count ?? 0) === 0 ? 'NO_RECIPIENTS' : 'DELIVERED', Date.now(), body.dispatchGroupId).run()
-  return json(200, { status: (total?.count ?? 0) === 0 ? 'NO_RECIPIENTS' : 'DELIVERED' })
+  const finished = await env.DB.prepare(`UPDATE dispatch_groups SET completed_at=?,status=CASE WHEN EXISTS
+      (SELECT 1 FROM device_deliveries d WHERE d.group_id=dispatch_groups.group_id) THEN 'DELIVERED' ELSE 'NO_RECIPIENTS' END
+      WHERE group_id=? AND completed_at IS NULL AND NOT EXISTS
+        (SELECT 1 FROM device_deliveries d WHERE d.group_id=dispatch_groups.group_id AND d.status='PENDING')
+      RETURNING status`).bind(Date.now(), body.dispatchGroupId).first<{ status: string }>()
+  const outcome = finished ?? await completedGroup()
+  return outcome ? json(200, outcome) : json(202, { status: 'DELIVERY_RETRY' })
 }
 
 async function dispatchStage3(request: Request, env: Env, uid: string): Promise<Response> {

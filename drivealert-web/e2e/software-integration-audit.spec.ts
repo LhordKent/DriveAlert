@@ -28,7 +28,7 @@ for (const id of ['IT-6', 'IT-7', 'IT-8']) {
     await signInAsContact(page, fixture)
     await page.goto('/drivers')
     await expect(page.getByText('Integration Driver', { exact: true })).toBeVisible()
-    await expect(page.getByText('Approved', { exact: true })).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'Connected Drivers', exact: true })).toBeVisible()
     if (id === 'IT-6') return
     expect(fixture.mobileSharedDetailsVerified).toBe(true)
     if (id === 'IT-8') expect(fixture.offlineQueueVerified).toBe(true)
@@ -56,5 +56,5 @@ test('IT-11: web accepts a fresh invitation sent from Android after an Android d
   await expect(page.getByText('No incoming requests')).toBeVisible()
   await page.goto('/drivers')
   await expect(page.getByText('Integration Driver', { exact: true })).toBeVisible()
-  await expect(page.getByText('Approved', { exact: true })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Connected Drivers', exact: true })).toBeVisible()
 })

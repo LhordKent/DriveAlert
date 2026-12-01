@@ -1,10 +1,12 @@
 package com.lhordkent.drivealert.device
 
 import com.lhordkent.drivealert.data.repository.ProvisionedDevice
+import com.lhordkent.drivealert.monitoring.MonitoringEffect
 import com.lhordkent.drivealert.monitoring.WarningDeliveryStatus
 import com.lhordkent.drivealert.monitoring.activateSafely
 import com.lhordkent.drivealert.monitoring.warningOutputCommand
 import com.lhordkent.drivealert.postauth.PreferredVolume
+import com.lhordkent.drivealert.postauth.VisibleSign
 import com.lhordkent.drivealert.postauth.WarningSound
 import com.lhordkent.drivealert.postauth.WarningStage
 import java.net.InetAddress
@@ -48,6 +50,17 @@ class HttpWarningOutputGatewayTest {
         withServer(200, HttpWarningOutputGateway.ACCEPTED_RESPONSE, request = request) { port ->
             assertEquals(WarningDeliveryStatus.DELIVERED, gateway(port).activate(WarningStage.STAGE_2.command().copy(repeat = true)))
             assertEquals("stage=2&sound=DIGITAL_BEEP&volume=MEDIUM&repeat=1", request.get())
+        }
+    }
+
+    @Test
+    fun `stage three eye reminder requests the existing alarm only track`() = runBlocking {
+        val request = AtomicReference<String>()
+        val repeat = MonitoringEffect.RepeatWarning(WarningStage.STAGE_3, setOf(VisibleSign.PROLONGED_EYE_CLOSURE))
+            .warningOutputCommand(WarningSound.ROOSTER_CALL, PreferredVolume.HIGH)
+        withServer(200, HttpWarningOutputGateway.ACCEPTED_RESPONSE, request = request) { port ->
+            assertEquals(WarningDeliveryStatus.DELIVERED, gateway(port).activate(repeat))
+            assertEquals("stage=1&sound=ROOSTER_CALL&volume=HIGH&repeat=1", request.get())
         }
     }
 

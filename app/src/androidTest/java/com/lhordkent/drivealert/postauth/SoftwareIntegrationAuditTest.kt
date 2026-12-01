@@ -428,7 +428,7 @@ class SoftwareIntegrationAuditTest {
         waitForNode(hasText("Driver Home"))
         compose.onNodeWithText("Contacts", useUnmergedTree = true).performClick()
         compose.onNodeWithText("Requests to you").assertDoesNotExist()
-        compose.onNodeWithText("Invite a Trusted Contact").performScrollTo().performClick()
+        compose.onNodeWithText("Invite").performScrollTo().performClick()
         enterInvitationCode(code)
     }
 
@@ -520,14 +520,17 @@ class SoftwareIntegrationAuditTest {
         }
         val manager = context.getSystemService(android.app.NotificationManager::class.java)
         manager.cancel("stage3:$driverUid", 3003)
-        val service = com.lhordkent.drivealert.notification.DriveAlertMessagingService()
         // Attach the target app context without starting the service or contacting production FCM.
-        android.content.ContextWrapper::class.java.getDeclaredMethod("attachBaseContext", Context::class.java)
-            .apply { isAccessible = true }.invoke(service, context)
-        fun message(recipient: String) = com.google.firebase.messaging.RemoteMessage.Builder("local-test")
+        fun messagingService() = com.lhordkent.drivealert.notification.DriveAlertMessagingService().also { service ->
+            android.content.ContextWrapper::class.java.getDeclaredMethod("attachBaseContext", Context::class.java)
+                .apply { isAccessible = true }.invoke(service, context)
+        }
+        val service = messagingService()
+        fun message(recipient: String, deliveryId: String? = null, body: String = "Integration Driver entered Stage 3") =
+            com.google.firebase.messaging.RemoteMessage.Builder("local-test")
             .setData(mapOf("recipientUid" to recipient, "driverUid" to driverUid,
                 "audible" to "true", "title" to "DriveAlert Stage 3 warning",
-                "body" to "Integration Driver entered Stage 3"))
+                "body" to body) + (deliveryId?.let { mapOf("deliveryId" to it) } ?: emptyMap()))
             .build()
 
         service.onMessageReceived(message(driverUid))
@@ -545,7 +548,25 @@ class SoftwareIntegrationAuditTest {
         assertEquals(android.app.NotificationManager.IMPORTANCE_HIGH,
             manager.getNotificationChannel(posted.channelId).importance)
         assertNotNull(posted.contentIntent)
+
+        val deliveryId = UUID.randomUUID().toString().replace("-", "").repeat(2)
+        manager.cancel("stage3:$driverUid", 3003)
+        service.onMessageReceived(message(contactUid, deliveryId))
+        withTimeout(5_000) { while (manager.activeNotifications.none { it.tag == "stage3:$driverUid" }) delay(100) }
+        manager.cancel("stage3:$driverUid", 3003)
+        messagingService().onMessageReceived(message(contactUid, deliveryId, "Duplicate Stage 3 warning"))
+        delay(500)
+        assertFalse("A replay must stay dismissed after recreating the service",
+            manager.activeNotifications.any { it.tag == "stage3:$driverUid" })
+        val nextDeliveryId = UUID.randomUUID().toString().replace("-", "").repeat(2)
+        service.onMessageReceived(message(contactUid, nextDeliveryId, "New Stage 3 warning"))
+        withTimeout(5_000) {
+            while (manager.activeNotifications.none { it.tag == "stage3:$driverUid" &&
+                    it.notification.extras.getCharSequence(android.app.Notification.EXTRA_TEXT) == "New Stage 3 warning"
+                }) delay(100)
+        }
         fixture.put("androidNotificationPosted", true).put("wrongRecipientIgnored", true)
+            .put("duplicateDeliverySuppressed", true)
             .put("fcmNetworkDeliveryTested", false)
         manager.cancel("stage3:$driverUid", 3003)
         recordPassed(id, session)

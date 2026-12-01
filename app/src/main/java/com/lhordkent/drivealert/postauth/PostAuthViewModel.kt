@@ -436,8 +436,8 @@ class PostAuthViewModel(
         state = state.copy(activeWarningStage = stage)
     }
 
-    fun selectAlertFilter(stage: WarningStage?) {
-        state = state.copy(alertFilter = stage)
+    fun selectAlertFilter(filter: AlertHistoryFilter) {
+        state = state.copy(alertFilter = filter)
     }
 
     fun updateSharingState(recordId: String, sharingState: SharingState) {

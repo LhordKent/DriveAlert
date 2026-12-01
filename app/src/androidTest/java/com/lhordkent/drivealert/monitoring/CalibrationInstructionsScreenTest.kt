@@ -46,7 +46,7 @@ class CalibrationInstructionsScreenTest {
                 }, onPreviousPhase = {}, onCancel = {}, onBack = {}, onPreparePhase = { countdowns.incrementAndGet(); true })
         } }
         compose.onNodeWithText("Step 1 of 4: Normal driving posture").assertIsDisplayed()
-        compose.onNode(hasText("Sit in your normal driving posture and look ahead", substring = true) and
+        compose.onNode(hasText("Sit normally and look at the road", substring = true) and
             hasAnyAncestor(isDialog())).assertIsDisplayed()
         assertEquals(0, began.get())
         capture("instructions")

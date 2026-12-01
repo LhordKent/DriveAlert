@@ -116,6 +116,8 @@ import com.lhordkent.drivealert.data.connection.ConnectionContactDetails
 import com.lhordkent.drivealert.ui.postauth.WarningSoundScreen
 import com.lhordkent.drivealert.ui.theme.Ink
 
+private const val SHOW_MONITORING_ACTIVITY = false
+
 object PostAuthRoutes {
     const val ROLE_CHOICE = "post-auth/choose-view"
     const val DRIVER_SETUP = "driver/setup"
@@ -280,7 +282,7 @@ fun DriveAlertApp(checkoutReturnOrder: String? = null, onCheckoutReturnHandled: 
         },
         onContinueDegradedMonitoring = visionViewModel::continueWithDegradedMonitoring,
         onDismissVisibilityAcknowledgement = visionViewModel::dismissVisibilityAcknowledgement,
-        onTestWarning = visionViewModel::testWarningOutput,
+        onPreviewWarningSound = visionViewModel::previewWarningSound,
         onStopMonitoring = { visionViewModel.stopMonitoring() },
         onDisconnectDevice = {
             visionViewModel.disconnectCurrentSession(provisioningViewModel::resetAfterManualDisconnect)
@@ -388,7 +390,7 @@ fun DriveAlertApp(
     onStartMonitoring: (com.lhordkent.drivealert.postauth.WarningSound, com.lhordkent.drivealert.postauth.PreferredVolume, Boolean, DriverAccessoryMode) -> Unit = { _, _, _, _ -> },
     onContinueDegradedMonitoring: () -> Unit = {},
     onDismissVisibilityAcknowledgement: () -> Unit = {},
-    onTestWarning: (com.lhordkent.drivealert.postauth.WarningStage, com.lhordkent.drivealert.postauth.WarningSound, com.lhordkent.drivealert.postauth.PreferredVolume) -> Unit = { _, _, _ -> },
+    onPreviewWarningSound: (com.lhordkent.drivealert.postauth.WarningSound, com.lhordkent.drivealert.postauth.PreferredVolume) -> Unit = { _, _ -> },
     onStopMonitoring: () -> Unit = {},
     onDisconnectDevice: () -> Unit = {},
     onReturnToBleSetup: () -> Unit = {},
@@ -400,7 +402,7 @@ fun DriveAlertApp(
     onUpdateProfile: (UserProfileUpdate) -> Unit = {},
     onChooseView: (UserView) -> Unit = {},
     onCompleteSetup: () -> Unit = {},
-    onFilterChange: (com.lhordkent.drivealert.postauth.WarningStage?) -> Unit = {},
+    onFilterChange: (com.lhordkent.drivealert.postauth.AlertHistoryFilter) -> Unit = {},
     onLookupConnectionCode: (String) -> Unit = {},
     onLookupConnectionEmail: (String) -> Unit = {},
     loadConnectionDetails: suspend (String, List<String>) -> Map<String, ConnectionContactDetails> = { _, _ -> emptyMap() },
@@ -599,6 +601,11 @@ fun DriveAlertApp(
                 }
             }
             composable(PostAuthRoutes.DRIVER_MONITORING) {
+                if (!SHOW_MONITORING_ACTIVITY) {
+                    // Older versions may have saved this screen in the navigation stack.
+                    LaunchedEffect(Unit) { navController.popBackStack() }
+                    return@composable
+                }
                 LaunchedEffect(Unit) { onStartVision() }
                 MonitoringPreviewScreen(
                     vision = visionState,
@@ -634,7 +641,6 @@ fun DriveAlertApp(
                         postAuthState.alertFilter,
                         onFilterChange,
                         insights = postAuthState.alertInsights,
-                        sessions = postAuthState.monitoringSessions,
                         errorMessage = postAuthState.localDataErrorMessage,
                         isLoading = postAuthState.isLocalDataLoading,
                         onClearHistory = onClearAlertHistory,
@@ -656,7 +662,6 @@ fun DriveAlertApp(
                     event = event,
                     onDelete = { onDeleteAlert(event.id); navController.popBackStack() },
                     canDelete = !postAuthState.historyBusy && postAuthState.monitoringSessions.any { it.id == event.sessionId && it.status in listOf("Completed", "Interrupted") },
-                    session = postAuthState.monitoringSessions.firstOrNull { it.id == event.sessionId },
                     syncRecords = postAuthState.driverSyncRecords.filter { it.sessionId != null && it.sessionId == event.sessionId },
                     onBack = navController::popBackStack,
                 )
@@ -706,7 +711,11 @@ fun DriveAlertApp(
                 DriverRoot(navController, PostAuthRoutes.DRIVER_SETTINGS, "Driver Settings") {
                     SettingsScreen(
                         view = UserView.DRIVER,
-                        onMonitoringActivity = { navController.navigate(PostAuthRoutes.DRIVER_MONITORING) },
+                        onMonitoringActivity = if (SHOW_MONITORING_ACTIVITY) {
+                            { navController.navigate(PostAuthRoutes.DRIVER_MONITORING) }
+                        } else {
+                            null
+                        },
                         onSwitchView = {
                             onChooseView(UserView.TRUSTED_CONTACT)
                             navController.navigate(PostAuthRoutes.TRUSTED_DRIVERS) {
@@ -853,9 +862,8 @@ fun DriveAlertApp(
                     onSoundSelected = onWarningSoundChange,
                     onVolumeSelected = onVolumeChange,
                     onBack = navController::popBackStack,
-                    debugDelivery = visionState.debugWarningDelivery,
-                    onTestWarning = { stage -> onTestWarning(stage, postAuthState.warningSound, postAuthState.preferredVolume) },
-                    onPreviewSelection = { sound, volume -> onTestWarning(com.lhordkent.drivealert.postauth.WarningStage.STAGE_1, sound, volume) },
+                    previewDelivery = visionState.warningPreviewDelivery,
+                    onPreviewSelection = onPreviewWarningSound,
                 )
             }
             composable(PostAuthRoutes.ABOUT) { AboutDriveAlertScreen(navController::popBackStack) }

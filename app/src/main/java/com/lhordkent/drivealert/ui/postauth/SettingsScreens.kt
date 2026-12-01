@@ -40,7 +40,6 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
-import com.lhordkent.drivealert.BuildConfig
 import com.lhordkent.drivealert.auth.AuthValidation
 import com.lhordkent.drivealert.data.connection.ConnectionCode
 import com.lhordkent.drivealert.data.profile.UserProfileUpdate
@@ -49,7 +48,6 @@ import com.lhordkent.drivealert.postauth.NotificationPreferences
 import com.lhordkent.drivealert.postauth.PreferredVolume
 import com.lhordkent.drivealert.postauth.UserView
 import com.lhordkent.drivealert.postauth.WarningSound
-import com.lhordkent.drivealert.postauth.WarningStage
 import com.lhordkent.drivealert.ui.auth.AuthTextField
 import com.lhordkent.drivealert.ui.theme.Border
 import com.lhordkent.drivealert.ui.theme.DriveRed
@@ -72,7 +70,7 @@ fun SettingsScreen(
     onLogout: () -> Unit,
     onHistory: () -> Unit = {},
     onMonitoringLogs: () -> Unit = {},
-    onMonitoringActivity: () -> Unit = {},
+    onMonitoringActivity: (() -> Unit)? = null,
     onSubscriptions: () -> Unit = {},
 ) {
     var confirmLogout by rememberSaveable { mutableStateOf(false) }
@@ -111,7 +109,9 @@ fun SettingsScreen(
     }
     if (isDriver) SettingsRow("Setup & Device", onSetupDevice, supportingText = "Connection, camera alignment, and notification readiness")
     if (isDriver) SettingsRow("Additional Drivers", onSubscriptions, supportingText = "Manage drivers and shared device access")
-    if (isDriver) SettingsRow("Monitoring Activity", onMonitoringActivity, supportingText = "Current monitoring status and detected signs")
+    if (isDriver && onMonitoringActivity != null) {
+        SettingsRow("Monitoring Activity", onMonitoringActivity, supportingText = "Current monitoring status and detected signs")
+    }
     SettingsRow("History & Storage", onHistory, supportingText = "Automatic deletion and history retention on this phone")
     if (isDriver) SettingsRow("Monitoring Logs", onMonitoringLogs, supportingText = "Session timeline, sign values, alarm results and log deletion")
     SettingsRow("Notifications", onNotifications, supportingText = "Choose which interface updates are enabled")
@@ -444,13 +444,12 @@ fun WarningSoundScreen(
     onSoundSelected: (WarningSound) -> Unit,
     onVolumeSelected: (PreferredVolume) -> Unit,
     onBack: () -> Unit,
-    debugDelivery: WarningDeliveryStatus? = null,
-    onTestWarning: (WarningStage) -> Unit = {},
+    previewDelivery: WarningDeliveryStatus? = null,
     onPreviewSelection: (WarningSound, PreferredVolume) -> Unit = { _, _ -> },
 ) {
     ScrollableScreen(title = "Warning Sound", onBack = onBack) {
         Text(
-            "Choose the preferred sound and device volume. Each selection is played through the connected DriveAlert speaker so you can hear it immediately.",
+            "Select a sound or volume to preview it on your connected speaker.",
             style = MaterialTheme.typography.bodyMedium,
             color = TextSecondary,
         )
@@ -470,13 +469,7 @@ fun WarningSoundScreen(
                 onPreviewSelection(selectedSound, volume)
             }
         }
-        Spacer(Modifier.height(16.dp))
-        GroupSurface {
-            Text("Device application", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
-            Spacer(Modifier.height(5.dp))
-            Text("The selected sound and volume are saved and sent to the connected ESP32 for an immediate speaker preview. Previewing does not create an Alert or change the current Warning Stage.", style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
-        }
-        debugDelivery?.let { delivery ->
+        previewDelivery?.let { delivery ->
             Spacer(Modifier.height(8.dp))
             Text("Speaker preview: ${delivery.label}", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
         }
@@ -484,29 +477,7 @@ fun WarningSoundScreen(
         GroupSurface {
             Text("Minimum is enforced", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
             Spacer(Modifier.height(5.dp))
-            Text("The warning cannot be muted or reduced below Minimum during active monitoring. No fixed dBA value is assigned.", style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
-        }
-        if (BuildConfig.DEBUG) {
-            Spacer(Modifier.height(16.dp))
-            GroupSurface {
-                Text("Debug speaker test", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
-                Spacer(Modifier.height(5.dp))
-                Text(
-                    "Sends the selected sound and volume directly to the connected device. It does not create an Alert or change warning-stage state.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = TextSecondary,
-                )
-                Spacer(Modifier.height(12.dp))
-                val debugStages = listOf(
-                    WarningStage.STAGE_1 to "Test normal track (Stage 1)",
-                    WarningStage.STAGE_2 to "Test Stage 2 limitation",
-                    WarningStage.STAGE_3 to "Test mixed track (Stage 3)",
-                )
-                debugStages.forEach { (stage, label) ->
-                    SecondaryButton(label, { onTestWarning(stage) })
-                    Spacer(Modifier.height(8.dp))
-                }
-            }
+            Text("The warning cannot be muted or reduced below Minimum during active monitoring.", style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
         }
         Spacer(Modifier.height(24.dp))
     }

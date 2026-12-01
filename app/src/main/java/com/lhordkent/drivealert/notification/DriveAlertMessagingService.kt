@@ -9,6 +9,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.os.Bundle
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import com.google.firebase.messaging.FirebaseMessagingService
@@ -16,6 +17,7 @@ import com.google.firebase.messaging.RemoteMessage
 import com.google.firebase.auth.FirebaseAuth
 import com.lhordkent.drivealert.MainActivity
 import com.lhordkent.drivealert.R
+import org.json.JSONArray
 
 class DriveAlertMessagingService : FirebaseMessagingService() {
     override fun onNewToken(token: String) {
@@ -45,6 +47,7 @@ class DriveAlertMessagingService : FirebaseMessagingService() {
         )
         val title = message.data["title"] ?: "DriveAlert Stage 3 warning"
         val body = message.data["body"] ?: "New shared warning activity is available."
+        val deliveryId = message.data["deliveryId"]?.takeIf(DELIVERY_ID::matches)
         val notification = NotificationCompat.Builder(this, if (audible) URGENT_CHANNEL else UPDATE_CHANNEL)
             .setSmallIcon(R.mipmap.ic_launcher)
             .setContentTitle(title)
@@ -54,14 +57,47 @@ class DriveAlertMessagingService : FirebaseMessagingService() {
             .setOnlyAlertOnce(!audible)
             .setAutoCancel(false)
             .setContentIntent(pendingIntent)
+            .addExtras(Bundle().apply { if (deliveryId != null) putString(DELIVERY_ID_EXTRA, deliveryId) })
             .build()
-        NotificationManagerCompat.from(this).notify("stage3:$driverUid", NOTIFICATION_ID, notification)
+        val tag = "stage3:$driverUid"
+        val notifications = NotificationManagerCompat.from(this)
+        if (deliveryId == null) {
+            notifications.notify(tag, NOTIFICATION_ID, notification)
+            return
+        }
+
+        // Keep the tag for notification grouping. Remember individual deliveries separately so a
+        // replay cannot ring again just because a newer card arrived or the user dismissed it.
+        synchronized(deliveryLock) {
+            val preferences = getSharedPreferences("stage3_delivery_history", Context.MODE_PRIVATE)
+            val recent = runCatching { JSONArray(preferences.getString("posted", "[]") ?: "[]") }
+                .getOrElse { JSONArray() }
+            val key = "$recipientUid/$deliveryId"
+            if ((0 until recent.length()).any { recent.optString(it) == key }) return
+
+            // Also recognize a card already posted if the process stopped before saving its ID.
+            val active = getSystemService(NotificationManager::class.java).activeNotifications.any {
+                it.id == NOTIFICATION_ID && it.tag == tag &&
+                    it.notification.extras.getString(DELIVERY_ID_EXTRA) == deliveryId
+            }
+            if (!active) notifications.notify(tag, NOTIFICATION_ID, notification)
+            val updated = JSONArray()
+            for (index in (recent.length() - MAX_SAVED_DELIVERIES + 1).coerceAtLeast(0) until recent.length()) {
+                updated.put(recent.getString(index))
+            }
+            updated.put(key)
+            preferences.edit().putString("posted", updated.toString()).commit()
+        }
     }
 
     companion object {
         private const val URGENT_CHANNEL = "trusted_stage3_urgent"
         private const val UPDATE_CHANNEL = "trusted_stage3_updates"
         private const val NOTIFICATION_ID = 3_003
+        private const val DELIVERY_ID_EXTRA = "com.lhordkent.drivealert.stage3.deliveryId"
+        private const val MAX_SAVED_DELIVERIES = 512
+        private val DELIVERY_ID = Regex("[0-9a-f]{64}")
+        private val deliveryLock = Any()
 
         fun createChannels(context: Context) {
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return

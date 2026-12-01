@@ -4,7 +4,9 @@ import { requiredPhoneNumberSchema } from '../../src/lib/phoneNumber'
 import { newPasswordRequirements } from '../../src/lib/password'
 
 vi.mock('../../src/firebase/client', () => ({ auth: {}, firestore: {} }))
-vi.mock('../../src/repositories/profileRepository', () => ({ profileRepository: { createTrustedContact: vi.fn() } }))
+vi.mock('../../src/repositories/profileRepository', () => ({
+  profileRepository: { createTrustedContact: vi.fn(), saveRegistrationDraft: vi.fn() },
+}))
 vi.mock('firebase/auth', async (original) => ({
   ...await original<typeof import('firebase/auth')>(),
   createUserWithEmailAndPassword: vi.fn(), updateProfile: vi.fn(), sendEmailVerification: vi.fn(),
@@ -58,6 +60,20 @@ it('requires strong new passwords even on direct calls and keeps older passwords
   expect(signInSchema.safeParse({ email: input.email, password: 'safe-drive' }).success).toBe(true)
 })
 
+it('sends verification only after a draft is saved and lets a resend recover a failed write', async () => {
+  const user = { uid: 'registration-unit', emailVerified: false }
+  vi.mocked(createUserWithEmailAndPassword).mockResolvedValue({ user } as never)
+  vi.mocked(profileRepository.saveRegistrationDraft).mockRejectedValueOnce(new Error('temporarily offline'))
+  await expect(authRepository.register(input)).rejects.toThrow('temporarily offline')
+  expect(sendEmailVerification).not.toHaveBeenCalled()
+  const pending = JSON.parse(localStorage.getItem('drivealert.pending-registration.registration-unit')!)
+  expect(pending).not.toHaveProperty('password')
+  await authRepository.sendVerification(user as never)
+  expect(profileRepository.saveRegistrationDraft).toHaveBeenCalledTimes(2)
+  expect(sendEmailVerification).toHaveBeenCalledWith(user)
+  expect(localStorage.length).toBe(0)
+})
+
 it('persists the valid number for verified profile completion without saving the password', async () => {
   const user = { uid: 'registration-unit' }
   vi.mocked(createUserWithEmailAndPassword).mockResolvedValue({ user } as never)
@@ -65,10 +81,12 @@ it('persists the valid number for verified profile completion without saving the
   vi.mocked(sendEmailVerification).mockResolvedValue()
   await authRepository.register({ ...input, phoneNumber: ' 12345678901 ' })
   expect(createUserWithEmailAndPassword).toHaveBeenCalledOnce()
-  const pending = JSON.parse(localStorage.getItem('drivealert.pending-registration.registration-unit')!)
-  expect(pending.phoneNumber).toBe('12345678901')
-  expect(pending.password).toBeUndefined()
-  expect(pending).not.toHaveProperty('suffix')
+  expect(profileRepository.saveRegistrationDraft).toHaveBeenCalledWith('registration-unit', {
+    firstName: 'Unit', middleName: '', lastName: 'Test', suffix: '', phoneNumber: '12345678901',
+  })
+  expect(vi.mocked(profileRepository.saveRegistrationDraft).mock.invocationCallOrder[0])
+    .toBeLessThan(vi.mocked(sendEmailVerification).mock.invocationCallOrder[0])
+  expect(localStorage.length).toBe(0)
 })
 
 it('keeps a trimmed suffix through verification and includes it in the display name', async () => {
@@ -76,10 +94,11 @@ it('keeps a trimmed suffix through verification and includes it in the display n
   vi.mocked(createUserWithEmailAndPassword).mockResolvedValue({ user } as never)
   await authRepository.register({ ...input, suffix: ' Jr. ' })
   expect(updateProfile).toHaveBeenCalledWith(user, { displayName: 'Unit Test Jr.' })
+  expect(profileRepository.saveRegistrationDraft).toHaveBeenCalledWith(user.uid, expect.objectContaining({ suffix: 'Jr.' }))
   await authRepository.finishPendingRegistration(user as never)
   expect(profileRepository.createTrustedContact).not.toHaveBeenCalled()
 
   await authRepository.finishPendingRegistration({ ...user, emailVerified: true } as never)
-  expect(profileRepository.createTrustedContact).toHaveBeenCalledWith(user.uid, expect.objectContaining({ suffix: 'Jr.' }))
+  expect(profileRepository.createTrustedContact).toHaveBeenCalledWith(user.uid, expect.objectContaining({ email: input.email }))
   expect(localStorage.length).toBe(0)
 })

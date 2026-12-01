@@ -13,6 +13,14 @@ enum class WarningStage(val label: String, val explanation: String) {
     STAGE_3("Stage 3", "Maximum Warning Stage"),
 }
 
+enum class AlertHistoryFilter(val label: String, val stage: WarningStage? = null) {
+    ALL("All"),
+    STAGE_1(WarningStage.STAGE_1.label, WarningStage.STAGE_1),
+    STAGE_2(WarningStage.STAGE_2.label, WarningStage.STAGE_2),
+    STAGE_3(WarningStage.STAGE_3.label, WarningStage.STAGE_3),
+    SYNCED("Synced"),
+}
+
 enum class VisibleSign(val label: String) {
     PROLONGED_EYE_CLOSURE("Prolonged Eye Closure"),
     YAWNING("Yawning"),
@@ -116,6 +124,7 @@ data class Stage3SyncRecord(
     val sessionId: String? = null,
     val eventCount: Int = 1,
     val occurredAtEpochMillis: Long? = null,
+    val periodEndedAt: LocalDateTime? = null,
 )
 
 enum class AlertTrend(val label: String) {
@@ -226,7 +235,7 @@ data class PostAuthUiState(
     val historyError: String? = null,
     val historyMessage: String? = null,
     val historyPreview: HistoryRetentionPreview? = null,
-    val alertFilter: WarningStage? = null,
+    val alertFilter: AlertHistoryFilter = AlertHistoryFilter.ALL,
     val driverAlerts: List<AlertEvent> = emptyList(),
     val alertInsights: AlertHistoryInsights = AlertHistoryInsights(),
     val monitoringSessions: List<MonitoringSessionSummary> = emptyList(),

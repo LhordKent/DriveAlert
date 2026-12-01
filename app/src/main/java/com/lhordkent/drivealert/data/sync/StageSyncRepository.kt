@@ -66,6 +66,9 @@ class RoomStageSyncRepository(
                         else -> SharingState.PENDING
                     },
                     sessionId = value.record.sessionId,
+                    periodEndedAt = value.record.periodEndedAtEpochMillis?.let {
+                        Instant.ofEpochMilli(it).atZone(zoneId).toLocalDateTime()
+                    },
                 )
             }
         }

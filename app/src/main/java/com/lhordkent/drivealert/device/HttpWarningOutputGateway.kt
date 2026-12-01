@@ -84,7 +84,7 @@ class HttpWarningOutputGateway internal constructor(
 
 internal fun WarningOutputCommand.toWarningWirePayload(): String = buildString {
     append("stage=")
-    append(stage.ordinal + 1)
+    append(cameraPlaybackStage.ordinal + 1)
     append("&sound=")
     append(sound.name)
     append("&volume=")

@@ -18,6 +18,8 @@ wrangler secret put FIREBASE_PRIVATE_KEY
 
 The Worker verifies Firebase ID tokens, re-reads records and relationships from Firestore, groups chunked backlogs, and tracks delivery independently per installation.
 
+Apply D1 migration `0004_notification_delivery_leases.sql` before releasing the updated Worker. Push attempts use an expiring claim and reuse the same delivery ID when FCM gives no confirmed result. Updated Android clients use that ID to suppress a replay. Older clients keep receiving alerts and can still repeat one after an uncertain provider response. Delayed summaries show Manila time.
+
 ## Invitation email lookup setup
 
 1. Use a separate Google Cloud service account with the `firebaseauth.users.get` permission on the Firebase project. Configure `FIREBASE_LOOKUP_CLIENT_EMAIL` and `FIREBASE_LOOKUP_PRIVATE_KEY` as Worker secrets.

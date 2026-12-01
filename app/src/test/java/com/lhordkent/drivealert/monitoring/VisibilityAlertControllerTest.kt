@@ -79,9 +79,9 @@ class VisibilityAlertControllerTest {
         controller.update(6_900, VisibilityIssue.LOWER_FACE_OBSTRUCTED)
         assertEquals(listOf(VisibilityAlertEffect.Notify(VisibilityIssue.LOWER_FACE_OBSTRUCTED, announce = false)),
             controller.update(9_900, VisibilityIssue.LOWER_FACE_OBSTRUCTED))
-        assertTrue(controller.update(32_999, VisibilityIssue.LOWER_FACE_OBSTRUCTED).isEmpty())
+        assertTrue(controller.update(17_999, VisibilityIssue.LOWER_FACE_OBSTRUCTED).isEmpty())
         assertEquals(listOf(VisibilityAlertEffect.Notify(VisibilityIssue.LOWER_FACE_OBSTRUCTED)),
-            controller.update(33_000, VisibilityIssue.LOWER_FACE_OBSTRUCTED))
+            controller.update(18_000, VisibilityIssue.LOWER_FACE_OBSTRUCTED))
     }
 
     @Test
@@ -171,22 +171,26 @@ class VisibilityAlertControllerTest {
     }
 
     @Test
-    fun `sustained obstruction repeats every thirty seconds`() {
-        val controller = VisibilityAlertController()
-        controller.update(0, VisibilityIssue.LOWER_FACE_OBSTRUCTED)
-        assertEquals(
-            listOf(VisibilityAlertEffect.Notify(VisibilityIssue.LOWER_FACE_OBSTRUCTED)),
-            controller.update(3_000, VisibilityIssue.LOWER_FACE_OBSTRUCTED),
+    fun `sustained facial obstructions repeat every fifteen seconds`() {
+        val obstructions = listOf(
+            VisibilityIssue.LOWER_FACE_OBSTRUCTED,
+            VisibilityIssue.EYE_REGION_OBSTRUCTED,
+            VisibilityIssue.BOTH_REGIONS_OBSTRUCTED,
         )
-        assertTrue(controller.update(32_999, VisibilityIssue.LOWER_FACE_OBSTRUCTED).isEmpty())
-        assertEquals(
-            listOf(VisibilityAlertEffect.Notify(VisibilityIssue.LOWER_FACE_OBSTRUCTED)),
-            controller.update(33_000, VisibilityIssue.LOWER_FACE_OBSTRUCTED),
-        )
+        for (issue in obstructions) {
+            val controller = VisibilityAlertController()
+            val notify = listOf(VisibilityAlertEffect.Notify(issue))
+            controller.update(0, issue)
+            assertEquals(notify, controller.update(3_000, issue))
+            assertTrue(controller.update(17_999, issue).isEmpty())
+            assertEquals(notify, controller.update(18_000, issue))
+            assertTrue(controller.update(32_999, issue).isEmpty())
+            assertEquals(notify, controller.update(33_000, issue))
+        }
     }
 
     @Test
-    fun `face loss waits three seconds and repeats after thirty seconds`() {
+    fun `face loss waits three seconds and repeats after fifteen seconds`() {
         val controller = VisibilityAlertController()
 
         controller.update(100, VisibilityIssue.FACE_UNAVAILABLE)
@@ -196,10 +200,10 @@ class VisibilityAlertControllerTest {
             listOf(VisibilityAlertEffect.Notify(VisibilityIssue.FACE_UNAVAILABLE)),
             controller.update(3_100, VisibilityIssue.FACE_UNAVAILABLE),
         )
-        assertTrue(controller.update(33_099, VisibilityIssue.FACE_UNAVAILABLE).isEmpty())
+        assertTrue(controller.update(18_099, VisibilityIssue.FACE_UNAVAILABLE).isEmpty())
         assertEquals(
             listOf(VisibilityAlertEffect.Notify(VisibilityIssue.FACE_UNAVAILABLE)),
-            controller.update(33_100, VisibilityIssue.FACE_UNAVAILABLE),
+            controller.update(18_100, VisibilityIssue.FACE_UNAVAILABLE),
         )
     }
 
