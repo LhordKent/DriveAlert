@@ -78,6 +78,7 @@ fun WifiProvisioningPanel(
     val locationManager = remember { context.getSystemService(LocationManager::class.java) }
     val state by provisioningViewModel.state.collectAsState()
     val authorization by provisioningViewModel.authorization.collectAsState()
+    val retirementRequest by provisioningViewModel.retirementRequest.collectAsState()
     val additionalDriverNotice by provisioningViewModel.additionalDriverNotice.collectAsState()
     var ssid by rememberSaveable { mutableStateOf("") }
     var password by rememberSaveable { mutableStateOf("") }
@@ -91,6 +92,12 @@ fun WifiProvisioningPanel(
         AdditionalDriverConnectionNotice(provisioningViewModel::acknowledgeAdditionalDriverNotice)
     }
     if (showsSavedCameraConnection(vision)) {
+        retirementRequest?.let { request ->
+            Text(
+                "Disconnect the camera, then scan for ${request.deviceName} to finish retirement over Bluetooth.",
+                color = TextSecondary,
+            )
+        }
         SavedCameraConnectionPanel(checkNotNull(vision), onDisconnect, onRetryConnection, onReturnToBleSetup, onOpenBleSetup)
         return
     }
@@ -165,6 +172,19 @@ fun WifiProvisioningPanel(
     }
 
     GroupSurface {
+        retirementRequest?.let { request ->
+            Text("Retire as primary driver", style = MaterialTheme.typography.titleLarge, color = TextPrimary)
+            Text(request.deviceName, color = TextPrimary)
+            Text(
+                request.successorName?.let { "$it will become the primary driver." }
+                    ?: if (request.successor == null) "Another driver can register this camera after you retire."
+                    else "The selected additional driver will become the primary driver.",
+                color = TextSecondary,
+            )
+            Text("Scan for the camera over Bluetooth. Restart the camera and scan again if needed.", color = TextSecondary)
+            Spacer(Modifier.height(16.dp))
+        }
+        authorization.notice?.let { Text(it, color = Success, modifier = Modifier.padding(bottom = 12.dp)) }
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -195,6 +215,16 @@ fun WifiProvisioningPanel(
         }
 
         Spacer(Modifier.height(16.dp))
+        if (authorization.checking && state.stage != ProvisioningStage.DEVICE_FOUND) {
+            Text("Checking device access…", color = TextSecondary, modifier = Modifier.padding(bottom = 12.dp))
+        }
+        if (state.stage != ProvisioningStage.DEVICE_FOUND && !authorization.claimable) {
+            authorization.message?.let { Text(it, color = DriveRed, modifier = Modifier.padding(bottom = 12.dp)) }
+        }
+        val retirementReceipt = provisioningViewModel.hasRetirementReceipt()
+        if (retirementReceipt && !authorization.checking && !authorization.claimable) {
+            PrimaryButton("Finish retirement", provisioningViewModel::finishRetirement)
+        }
         when (state.stage) {
             ProvisioningStage.IDLE -> PrimaryButton("Scan for DriveAlert", ::scanWithPermission)
             ProvisioningStage.SCANNING -> Text("Keep the DriveAlert Device powered and in provisioning mode.", color = TextMuted)
@@ -219,7 +249,15 @@ fun WifiProvisioningPanel(
                 SecondaryButton("Scan again", ::scanWithPermission)
             }
             ProvisioningStage.CONNECTED_BLE -> {
-                if (!wifiCredentialFieldsAvailable(state)) {
+                if (retirementRequest != null || retirementReceipt) {
+                    if (!retirementReceipt) {
+                        Text("Retirement removes your camera access and clears the camera's saved Wi-Fi.", color = TextSecondary)
+                        Spacer(Modifier.height(12.dp))
+                        PrimaryButton("Confirm retirement", provisioningViewModel::retireConnectedDevice,
+                            enabled = state.credentialStatusKnown && !authorization.checking,
+                            containerColor = DriveRed)
+                    }
+                } else if (!wifiCredentialFieldsAvailable(state)) {
                     Text(
                         "Reading the saved network from your DriveAlert device.",
                         style = MaterialTheme.typography.bodySmall,
@@ -329,7 +367,7 @@ fun WifiProvisioningPanel(
                     SecondaryButton(
                         if (vision?.disconnectInProgress == true) "Disconnecting" else "Disconnect",
                         onClick = onDisconnect,
-                        enabled = vision?.disconnectInProgress != true,
+                    enabled = vision?.disconnectInProgress != true,
                     )
                 }
             }
@@ -343,7 +381,7 @@ fun WifiProvisioningPanel(
             }
             else -> Unit
         }
-        if (state.stage in setOf(
+        if (!authorization.checking && !authorization.claimable && state.stage in setOf(
                 ProvisioningStage.CONNECTING_BLE,
                 ProvisioningStage.PAIRING,
                 ProvisioningStage.CONNECTED_BLE,
@@ -386,7 +424,8 @@ fun WifiProvisioningPanel(
             onDismiss = { showRestartRecovery = false }, actionColor = TextPrimary)
     }
 
-    if (additionalDriverNotice == null && !showLocationPrompt && !showRestartRecovery && !authorization.claimable &&
+    if (retirementRequest == null && !provisioningViewModel.hasRetirementReceipt() &&
+        additionalDriverNotice == null && !showLocationPrompt && !showRestartRecovery && !authorization.claimable &&
         shouldPromptForHotspot(state, hotspotState, hotspotPromptDismissed)
     ) {
         ConfirmDialog(
@@ -412,10 +451,11 @@ fun WifiProvisioningPanel(
             text = { Column {
                 Text("Register ${authorization.name} to your account. As the primary driver, you can add other drivers.")
                 Spacer(Modifier.height(12.dp))
-                Text("Registration needs internet once. Daily monitoring works offline. This cannot be transferred to another owner in this demo.")
+                Text("Connect to the internet to verify device access before starting.")
                 authorization.message?.let { Text(it, color = DriveRed, modifier = Modifier.padding(top = 12.dp)) }
             } },
-            confirmButton = { androidx.compose.material3.TextButton(onClick = provisioningViewModel::claimSelectedDevice, enabled = !authorization.checking, colors = androidx.compose.material3.ButtonDefaults.textButtonColors(contentColor = TextPrimary)) {
+            confirmButton = { androidx.compose.material3.TextButton(onClick = provisioningViewModel::claimSelectedDevice,
+                enabled = !authorization.checking, colors = androidx.compose.material3.ButtonDefaults.textButtonColors(contentColor = TextPrimary)) {
                 Text(if (authorization.checking) "Registering…" else "Register device")
             } },
             dismissButton = { androidx.compose.material3.TextButton(onClick = provisioningViewModel::dismissClaim, enabled = !authorization.checking, colors = androidx.compose.material3.ButtonDefaults.textButtonColors(contentColor = TextSecondary)) { Text("Cancel") } },

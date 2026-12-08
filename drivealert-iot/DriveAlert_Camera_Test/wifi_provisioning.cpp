@@ -99,7 +99,8 @@ void WifiProvisioningManager::begin() {
         disconnectReasonName(reason));
     },
     ARDUINO_EVENT_WIFI_STA_DISCONNECTED);
-  loadStoredCredentials();
+  if (DeviceAuthorization::retired()) clearWifiCredentials();
+  else loadStoredCredentials();
 }
 
 bool WifiProvisioningManager::connectUsingStoredCredentials() {
@@ -204,16 +205,19 @@ bool WifiProvisioningManager::hasStoredCredentials() {
   return credentialsAreStructurallyValid(savedSsid, savedPassword);
 }
 
-void WifiProvisioningManager::clearWifiCredentials() {
+bool WifiProvisioningManager::clearWifiCredentials() {
+  bool cleared = false;
   Preferences preferences;
   if (preferences.begin(PREFERENCES_NAMESPACE, false)) {
-    preferences.remove(SSID_KEY);
-    preferences.remove(PASSWORD_KEY);
+    const bool ssidCleared = !preferences.isKey(SSID_KEY) || preferences.remove(SSID_KEY);
+    const bool passwordCleared = !preferences.isKey(PASSWORD_KEY) || preferences.remove(PASSWORD_KEY);
+    cleared = ssidCleared && passwordCleared;
     preferences.end();
   }
   savedSsid = "";
   savedPassword = "";
-  Serial.println("Stored Wi-Fi credentials cleared.");
+  if (cleared) Serial.println("Stored Wi-Fi credentials cleared.");
+  return cleared;
 }
 
 void WifiProvisioningManager::handleSsidWrite(const String &value) {
@@ -230,7 +234,30 @@ void WifiProvisioningManager::handlePasswordWrite(const String &value) {
 
 void WifiProvisioningManager::handleApplyWrite(const String &value) {
   if (value.startsWith("AUTH") || value.startsWith("CLAIM|") || value.startsWith("CERT") || value.startsWith("REVOKE|")) {
-    publishStatus(DeviceAuthorization::command(value));
+    // A reboot between saving retirement and clearing the network must never
+    // reveal the old network or accept a new owner until it has been erased.
+    if (DeviceAuthorization::retired() && !clearWifiCredentials()) {
+      publishStatus("AUTH_ERROR|STORAGE");
+      return;
+    }
+    const String reply = DeviceAuthorization::command(value);
+    if (reply.startsWith("AUTH_RETIRED|")) {
+      applyRequested = false;
+      connectSavedRequested = false;
+      credentialStatusRequested = false;
+      provisioningSuccessReady = false;
+      stopBleAtMs = 0;
+      recoverBleAtMs = 0;
+      candidateSsid = "";
+      candidatePassword = "";
+      WiFi.setAutoReconnect(false);
+      WiFi.disconnect(false, false);
+      if (!clearWifiCredentials()) {
+        publishStatus("AUTH_ERROR|STORAGE");
+        return;
+      }
+    }
+    publishStatus(reply);
     return;
   }
   if (!DeviceAuthorization::bleAuthorized()) { publishStatus("AUTH_REQUIRED"); return; }

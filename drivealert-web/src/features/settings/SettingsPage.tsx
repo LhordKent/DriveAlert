@@ -64,8 +64,7 @@ export function SettingsPage() {
         <section>
           <h2 className="section-title">Notifications</h2>
           <div className="mt-3 rounded-panel border border-border-soft bg-raised p-5">
-            <p className="text-sm font-semibold text-primary">Remote notifications are not available</p>
-            <p className="mt-2 text-sm leading-6 text-secondary">DriveAlert does not currently have a Trusted Contact push-notification backend. No switch is shown because it would imply delivery that does not exist.</p>
+            <p className="text-sm leading-6 text-secondary">Open the bell to see unread shared alerts and pending connection requests. The bell updates while you’re signed in with the portal open.</p>
           </div>
         </section>
         <button type="button" onClick={() => authRepository.logout()} className="inline-flex min-h-12 items-center gap-2 rounded-control border border-signal/40 bg-signal-soft px-4 text-sm font-semibold text-primary hover:bg-signal/30">

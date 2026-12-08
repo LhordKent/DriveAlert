@@ -16,7 +16,8 @@ import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.SecretKeySpec
 
 data class DeviceCredential(val deviceId: String, val accountId: String, val secret: String,
-    val owner: Boolean, val serial: Long = 0, val certificate: String = "") {
+    val owner: Boolean, val serial: Long = 0, val certificate: String = "", val registrationId: String = "",
+    val delegatedPrimary: Boolean = false) {
     override fun toString(): String = "DeviceCredential(deviceId=$deviceId, owner=$owner, serial=$serial, secrets=REDACTED)"
 }
 
@@ -73,11 +74,21 @@ class DeviceCredentialStore(context: Context) {
 
     fun save(uid: String, credential: DeviceCredential) = put("credential/$uid/${credential.deviceId}", JSONObject()
         .put("id", credential.deviceId).put("account", credential.accountId).put("secret", credential.secret)
-        .put("owner", credential.owner).put("serial", credential.serial).put("certificate", credential.certificate).toString())
+        .put("owner", credential.owner).put("serial", credential.serial).put("certificate", credential.certificate)
+        .put("registrationId", credential.registrationId).put("delegatedPrimary", credential.delegatedPrimary).toString())
     fun load(uid: String, deviceId: String): DeviceCredential? = runCatching {
         val json = JSONObject(get("credential/$uid/$deviceId") ?: return null)
-        DeviceCredential(json.getString("id"), json.getString("account"), json.getString("secret"), json.getBoolean("owner"), json.getLong("serial"), json.getString("certificate"))
+        DeviceCredential(json.getString("id"), json.getString("account"), json.getString("secret"), json.getBoolean("owner"),
+            json.getLong("serial"), json.getString("certificate"), json.optString("registrationId"), json.optBoolean("delegatedPrimary"))
     }.getOrNull()
+    @Synchronized fun clearSession(uid: String, deviceId: String) {
+        preferences.edit().remove("session/$uid/$deviceId").apply()
+    }
+    @Synchronized fun forgetAuthorization(uid: String, deviceId: String) {
+        preferences.edit().remove("credential/$uid/$deviceId").remove("session/$uid/$deviceId")
+            .remove("revocations/$uid/$deviceId")
+            .remove("additional-driver-notice/$uid/$deviceId").apply()
+    }
     @Synchronized fun saveSession(uid: String, deviceId: String, token: String, additionalDriver: Boolean = false): Boolean {
         require(token.matches(Regex("[0-9A-F]{64}")))
         val noticeKey = "additional-driver-notice/$uid/$deviceId"

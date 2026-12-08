@@ -2,16 +2,25 @@ package com.lhordkent.drivealert.auth
 
 import android.content.Context
 import android.os.Build
+import androidx.activity.ComponentActivity
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithText
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStore
 import androidx.test.platform.app.InstrumentationRegistry
 import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.FirebaseApp
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.Source
 import com.lhordkent.drivealert.data.profile.FirestoreUserProfileRepository
 import com.lhordkent.drivealert.data.profile.UserProfileUpdate
 import com.lhordkent.drivealert.data.profile.UserRole
 import com.lhordkent.drivealert.postauth.PostAuthViewModel
+import com.lhordkent.drivealert.ui.DriveAlertApp
+import com.lhordkent.drivealert.ui.theme.DriveAlertTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
@@ -24,6 +33,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assume.assumeTrue
+import org.junit.Rule
 import org.junit.Test
 import java.net.HttpURLConnection
 import java.net.URL
@@ -31,6 +41,9 @@ import java.util.UUID
 
 class RegistrationBackendTest {
     private val instrumentation get() = InstrumentationRegistry.getInstrumentation()
+
+    @get:Rule
+    val composeRule = createAndroidComposeRule<ComponentActivity>()
 
     private fun requireEmulators() {
         assumeTrue(
@@ -49,9 +62,19 @@ class RegistrationBackendTest {
         val pending = PendingRegistrationStore(context.getSharedPreferences(preferencesName, Context.MODE_PRIVATE))
         val factory = AuthViewModelFactory(profiles, pendingRegistrationStore = pending)
         val store = ViewModelStore()
+        val displayedModel = mutableStateOf<AuthViewModel?>(null)
+        val emailClientApp = FirebaseApp.initializeApp(context, FirebaseApp.getInstance().options, "verification-client")
+        val emailClient = FirebaseAuth.getInstance(emailClientApp).apply { useEmulator("10.0.2.2", 9195) }
         auth.signOut()
 
         try {
+            composeRule.setContent {
+                DriveAlertTheme {
+                    displayedModel.value?.let { model ->
+                        DriveAlertApp(callbacks = model.callbacks, operationState = model.state, sessionState = model.sessionState)
+                    }
+                }
+            }
             for ((enteredSuffix, savedSuffix) in listOf(" 3rd " to "3rd", " " to null)) {
                 val email = "android-signup-${UUID.randomUUID()}@example.test"
                 val signup = SignUpInput("Mára", "Anne-Marie", "O'Neil", "12345678901", email, "Safe-drive", "Safe-drive", enteredSuffix)
@@ -71,10 +94,13 @@ class RegistrationBackendTest {
 
                 val restored = withContext(Dispatchers.Main) {
                     store.clear()
-                    ViewModelProvider(store, factory)[AuthViewModel::class.java]
+                    ViewModelProvider(store, factory)[AuthViewModel::class.java].also { displayedModel.value = it }
                 }
-                auth.applyActionCode(emailVerificationCode(email)).await()
-                withContext(Dispatchers.Main) { restored.callbacks.onCheckVerification() }
+                composeRule.onNodeWithText("Verify your email").assertIsDisplayed()
+                composeRule.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
+                emailClient.applyActionCode(emailVerificationCode(email)).await()
+                assertFalse(user.isEmailVerified)
+                composeRule.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
                 restored.awaitState { sessionState.user?.uid == user.uid }
 
                 val profileRef = firestore.collection("users").document(user.uid)
@@ -111,6 +137,7 @@ class RegistrationBackendTest {
             }
         } finally {
             withContext(Dispatchers.Main) { store.clear() }
+            emailClientApp.delete()
             auth.signOut()
             context.deleteSharedPreferences(preferencesName)
         }

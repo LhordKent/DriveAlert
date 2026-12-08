@@ -6,10 +6,15 @@ import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.Source
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.TimeoutCancellationException
+
+enum class DeviceRegistration { NEW, REGISTERED, RELEASED_ONLINE }
 
 class DeviceAccessRepository(
     private val firestore: FirebaseFirestore,
@@ -18,6 +23,7 @@ class DeviceAccessRepository(
     private val currentUid: () -> String? = { FirebaseAuth.getInstance().currentUser?.uid },
 ) : DeviceAccessPolicy {
     private val suspended = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+    private val cacheLock = Mutex()
     private fun requireUser(uid: String) = check(currentUid() == uid) { "The signed-in account changed. Try again." }
 
     fun observe(uid: String): Flow<List<DeviceAccessGrant>> = dao.observe(uid)
@@ -25,7 +31,31 @@ class DeviceAccessRepository(
     override suspend fun allowed(uid: String, deviceId: String): Boolean {
         if (currentUid() != uid || uid in suspended || DeviceIdentity.canonical(deviceId) != deviceId) return false
         val grant = dao.get(uid, deviceId)
-        return currentUid() == uid && uid !in suspended && grant?.allowed == true && credentials.load(uid, deviceId) != null
+        val credential = credentials.load(uid, deviceId) ?: return false
+        return currentUid() == uid && uid !in suspended && grant?.allowed == true &&
+            if (grant.status == "OWNER") credential.owner || credential.delegatedPrimary
+            else !credential.owner && !credential.delegatedPrimary && credential.serial == grant.revision - 1
+    }
+
+    suspend fun allowedOffline(uid: String, deviceId: String): Boolean {
+        val credential = credentials.load(uid, deviceId) ?: return false
+        // Cloud-only transfers issue account IDs scoped to their registration.
+        // Their previous credentials are not invalidated on the camera.
+        return credential.accountId == com.lhordkent.drivealert.device.DeviceCredentialCrypto.accountId(uid) && allowed(uid, deviceId)
+    }
+
+    override suspend fun allowedForConnection(uid: String, deviceId: String): Boolean =
+        allowedOffline(uid, deviceId) || allowedOnline(uid, deviceId)
+
+    private suspend fun allowedOnline(uid: String, deviceId: String): Boolean = try {
+        refresh(uid)
+        allowed(uid, deviceId)
+    } catch (_: TimeoutCancellationException) {
+        false
+    } catch (error: CancellationException) {
+        throw error
+    } catch (_: Exception) {
+        false
     }
 
     private suspend fun save(uid: String, grant: DeviceAccessGrant) {
@@ -33,7 +63,17 @@ class DeviceAccessRepository(
         dao.saveVerified(grant)
     }
 
-    suspend fun refresh(uid: String): DeviceAccessOverview = online(uid) {
+    suspend fun refresh(uid: String): DeviceAccessOverview = cacheLock.withLock { refreshLocked(uid) }
+
+    suspend fun forgetOwnership(uid: String, deviceId: String) = cacheLock.withLock {
+        requireUser(uid)
+        if (dao.get(uid, deviceId)?.status == "OWNER") {
+            credentials.forgetAuthorization(uid, deviceId)
+            dao.removeOwnership(uid, deviceId)
+        }
+    }
+
+    private suspend fun refreshLocked(uid: String): DeviceAccessOverview = online(uid) {
         // Explicit server reads cannot grant access from pending writes or stale disk cache.
         val owned = firestore.collection("deviceOwnership").whereEqualTo("ownerUserId", uid).get(Source.SERVER).await()
         val incoming = firestore.collection("deviceDriverAccess").whereEqualTo("driverUserId", uid).get(Source.SERVER).await()
@@ -42,12 +82,28 @@ class DeviceAccessRepository(
             "Wait for the sharing service to confirm device access, then retry."
         }
         requireUser(uid)
-        val owners = owned.documents.map { DeviceOwnership(it.id, uid, it.getString("displayName") ?: "DriveAlert device") }
-        val received = incoming.documents.map(::membership)
+        val owners = owned.documents.map {
+            DeviceOwnership(it.id, uid, it.getString("displayName") ?: "DriveAlert device", it.getString("registrationId").orEmpty(),
+                it.getString("retirementId"), it.getString("retirementSuccessor"), it.getBoolean("onlineManaged") == true)
+        }
+        val ownerIds = owners.mapTo(mutableSetOf()) { it.deviceId }
+        val received = incoming.documents.map(::membership).filterNot { it.deviceId in ownerIds }
+        for (cached in dao.all(uid)) {
+            if (cached.status == "OWNER" && cached.deviceId !in ownerIds) {
+                credentials.forgetAuthorization(uid, cached.deviceId)
+                dao.removeOwnership(uid, cached.deviceId)
+            }
+        }
         // Cache secrets before granting offline access. Recipients cannot read pending credentials.
-        owners.forEach { if (credentials.load(uid, it.deviceId)?.owner != true) loadCredential(uid, it.deviceId) }
+        owners.forEach {
+            val current = credentials.load(uid, it.deviceId)
+            if (current == null || (!current.owner && !current.delegatedPrimary) || current.registrationId != it.registrationId) {
+                loadCredential(uid, it.deviceId)
+            }
+        }
         received.filter { it.status == "ACTIVE" }.forEach {
-            if (credentials.load(uid, it.deviceId)?.serial != it.revision - 1) loadCredential(uid, it.deviceId)
+            val current = credentials.load(uid, it.deviceId)
+            if (current == null || current.owner || current.delegatedPrimary || current.serial != it.revision - 1) loadCredential(uid, it.deviceId)
         }
         for (member in managed.documents) {
             val status = member.getString("status")
@@ -57,17 +113,24 @@ class DeviceAccessRepository(
             credentials.setRevocation(uid, requireNotNull(member.getString("deviceId")),
                 com.lhordkent.drivealert.device.DeviceCredentialCrypto.accountId(requireNotNull(member.getString("driverUserId"))), floor.coerceAtLeast(0))
         }
-        owners.forEach { save(uid, DeviceAccessGrant(uid, it.deviceId, uid, it.displayName, "OWNER", 1, System.currentTimeMillis())) }
+        owners.forEach {
+            requireUser(uid)
+            dao.saveOwnership(DeviceAccessGrant(uid, it.deviceId, uid, it.displayName, "OWNER", 1, System.currentTimeMillis()))
+        }
         received.forEach { save(uid, DeviceAccessGrant(uid, it.deviceId, it.ownerUserId, it.deviceDisplayName, it.status, it.revision, System.currentTimeMillis())) }
         suspended.remove(uid)
         DeviceAccessOverview(owners, received, managed.documents.map(::membership))
     }
 
-    suspend fun isClaimed(uid: String, id: String): Boolean = online(uid) {
+    suspend fun registration(uid: String, id: String): DeviceRegistration = online(uid) {
         require(DeviceIdentity.canonical(id) == id)
         val marker = firestore.collection("devices").document(id).get(Source.SERVER).await()
         check(!marker.metadata.isFromCache && !marker.metadata.hasPendingWrites())
-        marker.exists()
+        when {
+            marker.getBoolean("onlineRelease") == true -> DeviceRegistration.RELEASED_ONLINE
+            marker.exists() -> DeviceRegistration.REGISTERED
+            else -> DeviceRegistration.NEW
+        }
     }
 
     suspend fun claim(uid: String, id: String, label: String) = online(uid) {
@@ -118,10 +181,16 @@ class DeviceAccessRepository(
         val doc = firestore.collection("deviceCredentials").document("${deviceId}__$uid").get(Source.SERVER).await()
         check(!doc.metadata.hasPendingWrites() && !doc.metadata.isFromCache)
         check(doc.exists()) { "Device authorization is not ready. Ask the primary driver to send a new invitation." }
+        val primary = doc.getString("kind") == "OWNER"
+        val hardwareOwner = primary && doc.getBoolean("hardwareOwner") != false
+        val registration = doc.getString("registrationId").orEmpty()
         val secret = com.lhordkent.drivealert.device.DeviceCredential(deviceId, requireNotNull(doc.getString("accountId")),
-            requireNotNull(doc.getString("secret")), doc.getString("kind") == "OWNER", requireNotNull(doc.getLong("serial")), doc.getString("certificate").orEmpty())
+            requireNotNull(doc.getString("secret")), hardwareOwner, requireNotNull(doc.getLong("serial")),
+            doc.getString("certificate").orEmpty(), registration, delegatedPrimary = primary && !hardwareOwner)
         requireUser(uid)
-        check(secret.accountId == com.lhordkent.drivealert.device.DeviceCredentialCrypto.accountId(uid))
+        val account = if (doc.getBoolean("scopedAccount") == true) "$uid/$registration" else uid
+        check(doc.getString("driverUserId") == uid && secret.accountId == com.lhordkent.drivealert.device.DeviceCredentialCrypto.accountId(account))
+        if (credentials.load(uid, deviceId) != secret) credentials.clearSession(uid, deviceId)
         credentials.save(uid, secret)
         return secret
     }

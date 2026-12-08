@@ -44,6 +44,12 @@ abstract class DeviceAccessDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     protected abstract suspend fun insert(grant: DeviceAccessGrant)
 
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    abstract suspend fun saveOwnership(grant: DeviceAccessGrant)
+
+    @Query("DELETE FROM device_access WHERE userId = :uid AND deviceId = :deviceId AND status = 'OWNER'")
+    abstract suspend fun removeOwnership(uid: String, deviceId: String)
+
     @Transaction
     open suspend fun saveVerified(grant: DeviceAccessGrant) {
         val previous = get(grant.userId, grant.deviceId)
@@ -55,7 +61,15 @@ abstract class DeviceAccessDao {
     abstract suspend fun mapIdentity(mapping: DeviceIdentityMapping)
 }
 
-data class DeviceOwnership(val deviceId: String, val ownerUserId: String, val displayName: String)
+data class DeviceOwnership(
+    val deviceId: String,
+    val ownerUserId: String,
+    val displayName: String,
+    val registrationId: String = "",
+    val retirementId: String? = null,
+    val retirementSuccessor: String? = null,
+    val onlineManaged: Boolean = false,
+)
 data class DeviceDriverMembership(
     val id: String,
     val deviceId: String,
@@ -75,4 +89,5 @@ data class DeviceAccessOverview(
 
 interface DeviceAccessPolicy {
     suspend fun allowed(uid: String, deviceId: String): Boolean
+    suspend fun allowedForConnection(uid: String, deviceId: String): Boolean = allowed(uid, deviceId)
 }

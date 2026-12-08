@@ -28,7 +28,9 @@ export function DashboardPage() {
 
   return <>
     <PageHeader eyebrow="Trusted Contact" title="Dashboard" description="Alerts shared by approved Drivers. This is historical activity, not live monitoring." />
-    {unreadCount > 0 && <Link to="/drivers" className="mb-5 block rounded-control border border-warning/30 bg-warning-soft p-4 text-sm font-semibold text-warning" role="status">New shared activity: {unreadCount} unread record{unreadCount === 1 ? '' : 's'}. Review connected Drivers.</Link>}
+    {unreadCount > 0 && <div role="status" className="mb-5">
+      <Link to="/drivers" className="block rounded-control border border-warning/30 bg-warning-soft p-4 text-sm font-semibold text-warning">New shared activity: {unreadCount} unread record{unreadCount === 1 ? '' : 's'}. Review connected Drivers.</Link>
+    </div>}
     <section aria-label="Summary" className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
       {summaries.map(({ label, value, icon: Icon, to }) => <Link key={label} to={to} className="surface flex min-h-28 items-center gap-4 p-5 transition-colors hover:bg-strong"><span className="grid size-10 shrink-0 place-items-center rounded-control bg-strong text-secondary"><Icon className="size-5" aria-hidden="true" /></span><span className="min-w-0"><span className="block truncate text-xl font-bold text-primary">{value}</span><span className="mt-1 block text-sm text-secondary">{label}</span></span></Link>)}
     </section>

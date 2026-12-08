@@ -39,3 +39,23 @@ Owner removes/cancels access online. Reconnect as the owner over Bluetooth to sy
 - Verify PIN entry/bond upgrade, auth notification timing and MTU, Wi-Fi camera handoff, and saved-session reconnect after Android process death.
 - Verify owner and extra-driver use with mobile data off, same-phone account switching, wrong-account rejection, physical speaker warnings, and offline revoked-credential rejection after owner sync.
 - No PCB was available during development; software/emulator success is not a claim that these physical checks have passed.
+
+## Re-defense with the sealed camera
+
+Use the updated Android app and the updated Worker and Firestore rules with the currently installed camera firmware. Work with the vehicle parked.
+
+1. Set up account A as primary driver and account B as an active additional driver. In A's **Settings → Additional Drivers**, tap **Retire as primary driver**, select B, and confirm while online.
+2. Refresh B's Additional Drivers page and check that B is listed as the primary driver. Put the camera in Bluetooth setup using its normal restart. On B, connect through **Device Connection** and open Camera Preview. Select B's Wi-Fi or hotspot if required.
+3. Try to start Camera Preview or Bluetooth setup as A in the updated app. Check that retirement prevents access while online. Repeat with internet disabled and Bluetooth enabled. The app must require online verification before opening the camera. Do this on the updated build. The original firmware still accepts a cached owner credential from an older app.
+4. With B as the primary driver and zero active additional drivers, retire B so the camera is available for the re-defense. Sign out and start at **Sign Up**. Create and verify a fresh account C. In Device Connection, scan, select the camera, and tap **Register device**. Enter the normal Bluetooth PIN if Android asks. Confirm that C opens Camera Preview and that the assigned camera cannot be registered again by another account.
+5. Start monitoring as C while online. Turn off mobile data while keeping the camera's local hotspot or Wi-Fi connected. Verify that the current drive continues and a new monitoring session requires internet.
+6. Release the camera again. Verify that accounts A and B cannot reclaim it. A fresh verified account can register and add a former primary driver through Additional Drivers.
+
+## Retirement with updated camera firmware
+
+Use two phones, the updated Worker and rules, and one camera with the updated firmware. Keep test accounts and grants isolated from demo or production records.
+
+1. On A, open **Settings → Additional Drivers → Retire as primary driver**. Select active additional driver B, open Bluetooth setup, restart the camera if needed, and scan. Select the camera and tap **Confirm retirement**. Wait until the app confirms it.
+2. On B, refresh **Additional Drivers** and verify **You are the primary driver**. Restart the camera if needed, connect over Bluetooth, enter B's Wi-Fi or hotspot details, and open Camera Preview. A can retry Bluetooth with internet disabled and Bluetooth enabled. The camera must reject A's saved access. For that offline check, keep A's stale credentials on a second signed-in installation or disable internet on A before it can receive the cloud update.
+3. Retire B with zero active additional drivers. The app should offer to release the device directly. On an eligible account C, scan and explicitly register the released camera with its pairing PIN. Configure Wi-Fi, check C's preview, and verify B's cached access fails.
+4. In a separate test, drop internet after the camera saves retirement and before the app confirms online. Bring internet back and tap **Finish retirement** or reconnect to the same camera. Verify the intended successor or the released state, with exactly one new owner after registration.

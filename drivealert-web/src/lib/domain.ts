@@ -1,8 +1,12 @@
-import type { TrustedContactConnection } from '../models/domain'
+import type { DriverRecordState, StageSyncRecord, TrustedContactConnection } from '../models/domain'
 
 export function isIncomingDriverInvitation(connection: TrustedContactConnection, contactUid?: string): boolean {
   return connection.status === 'PENDING' && connection.requestedByUserId === connection.driverUserId
     && connection.trustedContactUserId === contactUid
+}
+
+export function isUnreadStageRecord(record: StageSyncRecord, lastViewedAt: DriverRecordState['lastViewedAt']): boolean {
+  return record.uploadedAt != null && (lastViewedAt == null || record.uploadedAt.toMillis() > lastViewedAt.toMillis())
 }
 
 export function signLabel(sign: string): string {

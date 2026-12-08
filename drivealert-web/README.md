@@ -2,7 +2,9 @@
 
 Responsive React portal for Trusted Contacts to manage Driver relationships and review eligible synchronized Stage 3 boundary records. It uses the existing `drivealert-lhordkent` Firebase Authentication identities and Firestore contract.
 
-The portal supports email/password authentication only. It does not provide Google sign-in, live monitoring, location, emergency response, device controls, Driver Alert History, or Trusted Contact push notifications.
+The portal supports email/password authentication only. It does not provide Google sign-in, live monitoring, location, emergency response, device controls, or Driver Alert History.
+
+The notification bell shows unread Stage 3 alerts from approved Drivers and pending connection requests. It updates while the signed-in portal is open. Opening a Driver's shared history clears that Driver's unread count. A request stays in the bell until it is resolved.
 
 ## History retention
 

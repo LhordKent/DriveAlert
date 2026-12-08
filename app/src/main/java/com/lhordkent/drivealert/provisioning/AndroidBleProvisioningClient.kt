@@ -21,6 +21,9 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
+import com.lhordkent.drivealert.data.device.DeviceIdentity
+import com.lhordkent.drivealert.data.device.RetirementPermit
+import com.lhordkent.drivealert.data.device.RetirementReceipt
 import java.io.Closeable
 import java.util.ArrayDeque
 import java.util.UUID
@@ -51,6 +54,7 @@ class AndroidBleProvisioningClient(
     private var receiverRegistered = false
     private var intentionalDisconnect = false
     private var authenticationNonce: String? = null
+    private var checkingRetirement = false
     private val revocations = ArrayDeque<Pair<String, Long>>()
     private val connectionTimeout = Runnable {
         if (gatt != null) {
@@ -194,7 +198,7 @@ class AndroidBleProvisioningClient(
         override fun onCharacteristicWrite(gatt: BluetoothGatt, characteristic: BluetoothGattCharacteristic, status: Int) = withActiveGatt(gatt) {
             val completed = inFlightWrite
             inFlightWrite = null
-            if (completed?.characteristic?.uuid == ProvisioningProtocol.passwordUuid) completed.payload.fill(0)
+            completed?.payload?.fill(0)
             @Suppress("DEPRECATION")
             if (characteristic.uuid == ProvisioningProtocol.passwordUuid) characteristic.value = ByteArray(0)
             if (status != BluetoothGatt.GATT_SUCCESS) {
@@ -383,10 +387,13 @@ class AndroidBleProvisioningClient(
             status.startsWith("AUTH_CHALLENGE|") -> {
                 val parts = status.split('|')
                 val credential = credentialProvider()
-                if (parts.size != 4 || credential == null || parts[1] != credential.deviceId ||
-                    parts[1] != selectedDevice?.address?.let(com.lhordkent.drivealert.data.device.DeviceIdentity::canonical) ||
+                if (parts.size != 4 || parts[1] != selectedDevice?.address?.let(DeviceIdentity::canonical) ||
                     !parts[2].matches(Regex("[0-9A-F]{32}"))) {
                     emit(ProvisioningEvent.Failed("The device identity or offline authorization could not be verified. Refresh access online and retry."))
+                    return
+                }
+                if (credential == null || parts[1] != credential.deviceId) {
+                    emit(ProvisioningEvent.Failed("This camera is registered to another account. Ask its primary driver to add you or retire, then try again."))
                     return
                 }
                 authenticationNonce = parts[2]
@@ -400,6 +407,28 @@ class AndroidBleProvisioningClient(
             }
             status == "AUTH_CERT_READY" -> credentialProvider()?.let(::enqueueProof)
             status == "AUTH_CERT_PART" -> Unit
+            status == "AUTH_CLAIM_PART" -> Unit
+            status == "AUTH_RETIRE_READY" && checkingRetirement -> {
+                checkingRetirement = false
+                mainHandler.removeCallbacks(connectionTimeout)
+                emit(ProvisioningEvent.RetirementReady)
+            }
+            status.startsWith("AUTH_RETIRED|") -> {
+                val parts = status.split('|')
+                if (parts.size != 3 || !parts[1].matches(Regex("[0-9A-F]{32}")) || !parts[2].matches(Regex("[0-9A-F]{64}"))) {
+                    emit(ProvisioningEvent.Failed("The camera returned an invalid retirement response. Reconnect and retry."))
+                    return
+                }
+                mainHandler.removeCallbacks(connectionTimeout)
+                val credential = credentialProvider()
+                if (credential?.owner == true && credential.registrationId == parts[1] &&
+                    credential.certificate.matches(Regex("[0-9A-F]{64}"))) {
+                    waitForCommand()
+                    enqueueCommands(listOf("AUTH_CLAIM1|${credential.accountId}|${credential.secret}", "AUTH_CLAIM2|${credential.certificate}"))
+                } else {
+                    emit(ProvisioningEvent.Retired(RetirementReceipt(parts[1], parts[2])))
+                }
+            }
             status.startsWith("AUTH_OK|") -> {
                 val credential = credentialProvider() ?: return
                 val token = status.removePrefix("AUTH_OK|")
@@ -412,7 +441,12 @@ class AndroidBleProvisioningClient(
             }
             status == "AUTH_REVOKED" -> completeRevocationSync()
             status.startsWith("AUTH_ERROR|") || status == "AUTH_REQUIRED" -> {
-                emit(ProvisioningEvent.Failed("Device authorization was rejected. Refresh access online and retry. The owner may need to register or synchronize this device."))
+                val message = when {
+                    checkingRetirement -> "This camera could not confirm retirement support. Update its firmware and reconnect."
+                    status == "AUTH_ERROR|STORAGE" -> "The camera could not save the change. Reconnect and retry."
+                    else -> "Device authorization was rejected. Refresh access online and retry. The owner may need to register or synchronize this device."
+                }
+                emit(ProvisioningEvent.Failed(message))
             }
             status == "CONNECTING" -> emit(ProvisioningEvent.WifiConnecting)
             status == "CREDENTIALS|NONE" -> {
@@ -442,6 +476,27 @@ class AndroidBleProvisioningClient(
             status == "CONNECTION_FAILED" -> emit(ProvisioningEvent.WifiConnectionFailed)
             status == "ERROR" -> emit(ProvisioningEvent.Failed("DriveAlert Device could not store the working credentials."))
         }
+    }
+
+    fun checkRetirementSupport() {
+        checkingRetirement = true
+        waitForCommand()
+        enqueueCommands(listOf("AUTH_RETIRE_CHECK"))
+    }
+
+    fun retire(permit: RetirementPermit) {
+        waitForCommand()
+        enqueueCommands(listOf("AUTH_RETIRE|${permit.id}|${permit.proof}"))
+    }
+
+    fun resumeOwnerSetup() {
+        waitForCommand()
+        enqueueCommands(listOf("AUTH_HELLO"))
+    }
+
+    private fun waitForCommand() {
+        mainHandler.removeCallbacks(connectionTimeout)
+        mainHandler.postDelayed(connectionTimeout, connectionTimeoutMs)
     }
 
     private fun stopScan() {
@@ -488,6 +543,7 @@ class AndroidBleProvisioningClient(
     }
 
     private fun closeGatt() {
+        checkingRetirement = false
         authenticationNonce = null
         revocations.clear()
         mainHandler.removeCallbacks(connectionTimeout)
@@ -525,9 +581,7 @@ class AndroidBleProvisioningClient(
     private fun clearQueuedSecrets() {
         inFlightWrite?.payload?.fill(0)
         inFlightWrite = null
-        writeQueue.forEach { pending ->
-            if (pending.characteristic.uuid == ProvisioningProtocol.passwordUuid) pending.payload.fill(0)
-        }
+        writeQueue.forEach { pending -> pending.payload.fill(0) }
         writeQueue.clear()
     }
 

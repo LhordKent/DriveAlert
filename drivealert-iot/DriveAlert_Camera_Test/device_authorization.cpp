@@ -14,6 +14,7 @@ struct Handoff { uint32_t magic; char token[65]; };
 // reloaded by startup on this reset path; use no-init just like the outer marker.
 RTC_NOINIT_ATTR Handoff handoff;
 String ownerAccount, ownerSecret, nonce, sessionToken, deviceIdentity;
+String retirementId, retirementReceipt, reclaimKey;
 String pendingAccount, pendingSecret;
 uint32_t pendingSerial = 0;
 unsigned long challengeAt = 0;
@@ -70,10 +71,18 @@ bool serialNumber(const String &value, uint32_t &serial) {
   if (parsed > 2147483647UL) return false;
   serial = parsed; return true;
 }
+bool saveOwnerRecord(const String &record) {
+  Preferences preferences;
+  if (!preferences.begin("drivealert_auth", false)) return false;
+  const bool saved = preferences.putString("owner", record) == record.length();
+  preferences.end();
+  return saved;
+}
 String challenge() {
   authenticated = false; authenticatedOwner = false; certificateReady = false;
   pendingSecret = ""; pendingAccount = "";
   nonce = randomHex(16); challengeAt = millis();
+  if (!retirementId.isEmpty()) return "AUTH_RETIRED|" + retirementId + "|" + retirementReceipt;
   return "AUTH_CHALLENGE|" + deviceId() + "|" + nonce + "|" + (ownerAccount.isEmpty() ? "NEW" : "CLAIMED");
 }
 }
@@ -105,12 +114,18 @@ void begin(bool restoreHandoff) {
   authenticated = false; authenticatedOwner = false; certificateReady = false;
   pendingAccount = ""; pendingSecret = ""; nonce = "";
   ownerAccount = ""; ownerSecret = ""; revokedCount = 0; storageHealthy = true;
+  retirementId = ""; retirementReceipt = ""; reclaimKey = "";
   memset(revoked, 0, sizeof(revoked));
   Preferences preferences;
   if (preferences.begin("drivealert_auth", false)) {
     const String record = preferences.getString("owner", "");
     if (record.length() == 97 && record[32] == '|') {
       ownerAccount = record.substring(0, 32); ownerSecret = record.substring(33);
+    } else if (record.length() == 164 && record.startsWith("R|") && record[34] == '|' && record[99] == '|') {
+      retirementId = record.substring(2, 34);
+      retirementReceipt = record.substring(35, 99);
+      reclaimKey = record.substring(100);
+      storageHealthy = hex(retirementId, 32) && hex(retirementReceipt, 64) && hex(reclaimKey, 64);
     } else if (!record.isEmpty()) storageHealthy = false;
     const size_t length = preferences.getBytesLength("revocations");
     if (length <= sizeof(revoked) && length % sizeof(Revocation) == 0) {
@@ -123,7 +138,7 @@ void begin(bool restoreHandoff) {
     preferences.end();
   } else storageHealthy = false;
   if ((!ownerAccount.isEmpty() || !ownerSecret.isEmpty()) && (!hex(ownerAccount, 32) || !hex(ownerSecret, 64))) storageHealthy = false;
-  sessionToken = restoreHandoff && handoff.magic == SESSION_MAGIC && handoff.token[64] == 0 ? String(handoff.token) : "";
+  sessionToken = retirementId.isEmpty() && restoreHandoff && handoff.magic == SESSION_MAGIC && handoff.token[64] == 0 ? String(handoff.token) : "";
   if (!hex(sessionToken, 64)) sessionToken = "";
   memset(&handoff, 0, sizeof(handoff));
 }
@@ -131,6 +146,7 @@ void begin(bool restoreHandoff) {
 void newBleConnection() { authenticated = false; authenticatedOwner = false; certificateReady = false; nonce = ""; sessionToken = ""; }
 void endBleConnection() { authenticated = false; authenticatedOwner = false; certificateReady = false; pendingSecret = ""; nonce = ""; }
 bool bleAuthorized() { return authenticated; }
+bool retired() { return !retirementId.isEmpty(); }
 void preserveHandoff() {
   memset(&handoff, 0, sizeof(handoff));
   if (hex(sessionToken, 64)) { sessionToken.toCharArray(handoff.token, sizeof(handoff.token)); handoff.magic = SESSION_MAGIC; }
@@ -139,6 +155,41 @@ void preserveHandoff() {
 String command(const String &value) {
   if (!storageHealthy) return "AUTH_ERROR|STORAGE";
   if (value == "AUTH_HELLO") return challenge();
+  if (value == "AUTH_RETIRE_CHECK") return authenticatedOwner ? "AUTH_RETIRE_READY" : "AUTH_ERROR|OWNER_REQUIRED";
+  if (value.startsWith("AUTH_RETIRE|")) {
+    if (!authenticatedOwner) return "AUTH_ERROR|OWNER_REQUIRED";
+    if (value.length() != 109 || value[44] != '|') return "AUTH_ERROR|INVALID_RETIREMENT";
+    const String id = value.substring(12, 44), permit = value.substring(45);
+    const String context = deviceId() + "|" + id;
+    if (!hex(id, 32) || !hex(permit, 64) || !equal(permit, mac(ownerSecret, "RETIRE|" + context))) return "AUTH_ERROR|INVALID_RETIREMENT";
+    const String receipt = mac(ownerSecret, "RETIRED|" + context);
+    const String key = mac(ownerSecret, "RECLAIM|" + context);
+    if (!hex(receipt, 64) || !hex(key, 64) || !saveOwnerRecord("R|" + id + "|" + receipt + "|" + key)) return "AUTH_ERROR|STORAGE";
+    retirementId = id; retirementReceipt = receipt; reclaimKey = key;
+    ownerAccount = ""; ownerSecret = ""; sessionToken = "";
+    memset(&handoff, 0, sizeof(handoff));
+    return challenge();
+  }
+  if (retired()) {
+    if (nonce.isEmpty() || millis() - challengeAt > 60000) return "AUTH_ERROR|CHALLENGE_EXPIRED";
+    if (value.startsWith("AUTH_CLAIM1|")) {
+      if (value.length() != 109 || value[44] != '|') return "AUTH_ERROR|INVALID_CREDENTIAL";
+      const String account = value.substring(12, 44), secret = value.substring(45);
+      if (!hex(account, 32) || !hex(secret, 64)) return "AUTH_ERROR|INVALID_CREDENTIAL";
+      pendingAccount = account; pendingSecret = secret;
+      return "AUTH_CLAIM_PART";
+    }
+    if (value.startsWith("AUTH_CLAIM2|")) {
+      const String proof = value.substring(12);
+      const String expected = mac(reclaimKey, "CLAIM|" + deviceId() + "|" + retirementId + "|" + pendingAccount + "|" + pendingSecret);
+      if (pendingAccount.isEmpty() || !hex(proof, 64) || !equal(proof, expected)) return "AUTH_ERROR|INVALID_CREDENTIAL";
+      if (!saveOwnerRecord(pendingAccount + "|" + pendingSecret)) return "AUTH_ERROR|STORAGE";
+      ownerAccount = pendingAccount; ownerSecret = pendingSecret;
+      retirementId = ""; retirementReceipt = ""; reclaimKey = "";
+      return challenge();
+    }
+    return "AUTH_ERROR|RETIRED";
+  }
   if (value.startsWith("REVOKE|")) {
     if (!authenticated || !authenticatedOwner || value.length() < 41 || value[39] != '|') return "AUTH_ERROR|OWNER_REQUIRED";
     const String account = value.substring(7, 39);
@@ -166,12 +217,7 @@ String command(const String &value) {
     if (!ownerAccount.isEmpty() || value.length() != 103 || value[38] != '|') return "AUTH_ERROR|CLAIM_REJECTED";
     const String account = value.substring(6, 38), secret = value.substring(39);
     if (!hex(account, 32) || !hex(secret, 64)) return "AUTH_ERROR|INVALID_CREDENTIAL";
-    Preferences preferences;
-    if (!preferences.begin("drivealert_auth", false)) return "AUTH_ERROR|STORAGE";
-    const String record = account + "|" + secret;
-    const bool saved = preferences.putString("owner", record) == record.length();
-    preferences.end();
-    if (!saved) return "AUTH_ERROR|STORAGE";
+    if (!saveOwnerRecord(account + "|" + secret)) return "AUTH_ERROR|STORAGE";
     ownerAccount = account; ownerSecret = secret;
     return challenge();
   }

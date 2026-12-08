@@ -26,6 +26,46 @@ import org.junit.Test
 
 class DeviceDriversScreenTest {
     @get:Rule val compose = createComposeRule()
+
+    @Test fun retirementRequiresExplicitSuccessorSelectionAndCancelKeepsTheOwner() {
+        val id = "AABBCCDDEEFF"
+        val active = DeviceDriverMembership("${id}__driver", id, "owner", "driver", "Maria", "Family camera", "ACTIVE", 2)
+        val owner = DeviceOwnership(id, "owner", "Family camera")
+        var request: RetirementRequest? = null
+        compose.setContent { DriveAlertTheme { ScrollableScreen("Additional Drivers", {}) {
+            DeviceDriversContent(DeviceDriversState(DeviceAccessOverview(owned = listOf(owner), managed = listOf(active)), selectedDeviceId = id),
+                {}, {}, {}, {}, {}, {}, { _, _ -> }, onRetire = { request = it })
+        } } }
+        compose.onNodeWithText("Retire as primary driver").performScrollTo().performClick()
+        compose.onNodeWithText("Retiring is free. You’ll lose access to this camera and can’t register it again yourself.")
+            .assertIsDisplayed()
+        compose.onNodeWithText("To use it again, the new primary driver must add you through a one-time ₱500.00 sandbox checkout. No real charge.")
+            .performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Confirm retirement").assertIsNotEnabled()
+        compose.onNodeWithText("Cancel").performClick()
+        assertNull(request)
+        compose.onNodeWithText("Retire as primary driver").performScrollTo().performClick()
+        compose.onNode(isSelectable() and hasText("Maria")).performScrollTo().performClick()
+        compose.onNodeWithText("Confirm retirement").assertIsEnabled().performClick()
+        assertEquals(RetirementRequest(id, "Family camera", "driver", "Maria"), request)
+    }
+
+    @Test fun retirementWithOnlyPendingInvitationsOffersReleaseDirectly() {
+        val id = "AABBCCDDEEFF"
+        val pending = DeviceDriverMembership("${id}__pending", id, "owner", "pending", "Pending driver", "Family camera", "PENDING", 1)
+        val owner = DeviceOwnership(id, "owner", "Family camera")
+        var request: RetirementRequest? = null
+        compose.setContent { DriveAlertTheme { ScrollableScreen("Additional Drivers", {}) {
+            DeviceDriversContent(DeviceDriversState(DeviceAccessOverview(owned = listOf(owner), managed = listOf(pending)), selectedDeviceId = id),
+                {}, {}, {}, {}, {}, {}, { _, _ -> }, onRetire = { request = it })
+        } } }
+        compose.onNodeWithText("Retire as primary driver").performScrollTo().performClick()
+        compose.onNodeWithText("Choose the additional driver who will take over.").assertDoesNotExist()
+        compose.onNodeWithText("The next driver can register this camera in Device Connection. Pending invitations will end.")
+            .performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Confirm retirement").assertIsEnabled().performClick()
+        assertEquals(RetirementRequest(id, "Family camera", null, null), request)
+    }
     @Test fun checkoutShowsSandboxPriceAndRequiresExplicitConfirmation() {
         val reply = DeviceDriverInviteTarget.ByEmail(TrustedContactEmailMatch("Maria", "maria@example.test", "match"))
         val state = mutableStateOf(DeviceDriversState(overview = DeviceAccessOverview(owned = listOf(DeviceOwnership("AABBCCDDEEFF", "owner", "Family camera"))),
@@ -164,7 +204,7 @@ class DeviceDriversScreenTest {
         compose.runOnIdle { state.value = state.value.copy(overview = DeviceAccessOverview(incoming = listOf(member.copy(status = "ACTIVE", revision = 2)))) }
         compose.onNodeWithText("Added by Ana Reyes").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText(primaryEmail).performScrollTo().assertIsDisplayed()
-        compose.onNodeWithText("Access saved for offline use. To pair over Bluetooth, open Device Connection in Setup & Device.")
+        compose.onNodeWithText("To connect, go online and open Device Connection in Setup & Device.")
             .performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("Leave device").performScrollTo().performClick()
         compose.onNodeWithText("Confirm").performClick()

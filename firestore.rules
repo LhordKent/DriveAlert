@@ -255,6 +255,10 @@ service cloud.firestore {
     function ownsDevice(id) {
       return signedIn() && get(/databases/$(database)/documents/deviceOwnership/$(id)).data.ownerUserId == request.auth.uid;
     }
+    function deviceAccessMayChange(id) {
+      let owner = get(/databases/$(database)/documents/deviceOwnership/$(id));
+      return owner.data.get('retirementId', null) == null;
+    }
     function activeDeviceDriver(uid) {
       let profile = get(/databases/$(database)/documents/users/$(uid));
       return profile.data.accountStatus == 'ACTIVE' && profile.data.userRole in ['DRIVER', 'BOTH'];
@@ -305,6 +309,7 @@ service cloud.firestore {
       allow list: if signedIn() && (resource.data.ownerUserId == request.auth.uid || resource.data.driverUserId == request.auth.uid);
       allow create: if false;
       allow update: if deviceAccessShape(request.resource.data)
+        && signedIn() && deviceAccessMayChange(resource.data.deviceId)
         && request.resource.data.deviceId == resource.data.deviceId
         && request.resource.data.ownerUserId == resource.data.ownerUserId
         && request.resource.data.driverUserId == resource.data.driverUserId

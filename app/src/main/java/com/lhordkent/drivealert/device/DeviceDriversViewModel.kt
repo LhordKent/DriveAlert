@@ -14,6 +14,9 @@ import com.lhordkent.drivealert.data.connection.TrustedContactEmailException
 import com.lhordkent.drivealert.data.connection.TrustedContactEmailMatch
 import com.lhordkent.drivealert.data.device.DeviceAccessOverview
 import com.lhordkent.drivealert.data.device.DeviceAccessGrant
+import com.lhordkent.drivealert.data.device.DeviceRetirementException
+import com.lhordkent.drivealert.data.device.DeviceRetirementRepository
+import com.lhordkent.drivealert.data.device.RetirementRequest
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -53,6 +56,7 @@ class DeviceDriversViewModel(application: Application) : AndroidViewModel(applic
     private val container = (application as DriveAlertApplication).container
     private val repository = container.deviceAccessRepository
     private val checkouts = DriverCheckoutRepository()
+    private val retirement = DeviceRetirementRepository()
     private val checkoutPreferences = application.getSharedPreferences("driver_checkout", android.content.Context.MODE_PRIVATE)
     private val mutableState = MutableStateFlow(DeviceDriversState())
     val state = mutableState.asStateFlow()
@@ -102,7 +106,23 @@ class DeviceDriversViewModel(application: Application) : AndroidViewModel(applic
 
     fun refresh() = runAction("Device access refreshed.") { userId ->
         val overview = repository.refresh(userId)
-        mutableState.update { it.copy(overview = overview, selectedDeviceId = it.selectedDeviceId ?: overview.owned.firstOrNull()?.deviceId) }
+        mutableState.update { state ->
+            val selected = state.selectedDeviceId?.takeIf { id -> overview.owned.any { it.deviceId == id } }
+            state.copy(overview = overview, selectedDeviceId = selected ?: overview.owned.firstOrNull()?.deviceId)
+        }
+    }
+
+    fun retireOnline(request: RetirementRequest) = runAction(
+        if (request.successor == null) "You retired as primary driver. The camera is available in Device Connection."
+        else "You retired as primary driver. The new primary driver can now open Device Connection."
+    ) { userId ->
+        retirement.retireOnline(userId, request)
+        repository.forgetOwnership(userId, request.deviceId)
+        val overview = repository.refresh(userId)
+        mutableState.update { state ->
+            state.copy(overview = overview, target = null,
+                selectedDeviceId = overview.owned.firstOrNull()?.deviceId)
+        }
     }
 
     suspend fun loadDeviceDriverDetails(userId: String, accessIds: List<String>): Map<String, DeviceDriverDetails> =
@@ -226,7 +246,9 @@ class DeviceDriversViewModel(application: Application) : AndroidViewModel(applic
             } catch (error: Exception) {
                 val matchExpired = error is TrustedContactEmailException && error.status == "EMAIL_MATCH_EXPIRED"
                 if (expected == generation) mutableState.update {
-                    it.copy(busy = false, error = deviceAccessError(error), target = it.target.takeUnless { matchExpired })
+                        it.copy(busy = false,
+                            error = if (error is DeviceRetirementException) deviceRetirementError(error) else deviceAccessError(error),
+                            target = it.target.takeUnless { matchExpired })
                 }
             }
         }
@@ -239,6 +261,7 @@ fun deviceAccessError(error: Throwable): String = when (error) {
         "DRIVER_ALREADY_ADDED" -> "This driver is already invited or has access."
         "DRIVER_NOT_FOUND", "DRIVER_NOT_ELIGIBLE" -> "This driver is no longer eligible. Ask them to check their account."
         "PRIMARY_DRIVER_REQUIRED" -> "Only the primary driver can start checkout for this device."
+        "RETIREMENT_IN_PROGRESS" -> "Finish retirement before adding another driver."
         "CHECKOUT_NOT_FOUND" -> "This checkout could not be found for your account."
         "SANDBOX_CHECKOUT_PAUSED" -> "New checkouts are temporarily paused. You can still check an existing payment."
         "AUTH_REQUIRED" -> "Sign in again to check or start a payment."
@@ -257,8 +280,26 @@ fun deviceAccessError(error: Throwable): String = when (error) {
     is com.google.firebase.firestore.FirebaseFirestoreException -> when (error.code) {
         com.google.firebase.firestore.FirebaseFirestoreException.Code.PERMISSION_DENIED -> "Device access could not be verified. Check your account and ask the owner to check access. The sharing service may also need an update."
         com.google.firebase.firestore.FirebaseFirestoreException.Code.UNAUTHENTICATED -> "Sign in again to manage device access."
-        else -> "Connect to the internet and try again. Previously verified offline access is kept."
+        else -> "Connect to the internet and try again."
     }
     is kotlinx.coroutines.TimeoutCancellationException -> "Connect to the internet and retry. This operation needs an online confirmation."
     else -> error.message ?: "Device access could not be updated. Try again."
+}
+
+fun deviceRetirementError(error: Throwable): String = when (error) {
+    is DeviceRetirementException -> when (error.status) {
+        "PRIMARY_DRIVER_REQUIRED" -> "Only the current primary driver can retire this device."
+        "SUCCESSOR_REQUIRED" -> "An additional driver now has access. Refresh Additional Drivers and choose a successor."
+        "SUCCESSOR_UNAVAILABLE" -> "That driver is no longer eligible. Refresh Additional Drivers and choose again."
+        "RETIREMENT_CHANGED" -> "The device's retirement changed. Refresh Additional Drivers or reconnect to the camera."
+        "DEVICE_ALREADY_ASSIGNED" -> "Another driver has already registered this device. Reconnect to check access."
+        "DEVICE_NOT_AVAILABLE" -> "This camera is unavailable for registration. Scan again to refresh its status."
+        "FORMER_PRIMARY_DRIVER" -> "You retired from this camera. Ask its next primary driver to add you under Additional Drivers."
+        "DRIVER_REQUIRED" -> "Sign in with an active, verified Driver account to register the device."
+        "DEVICE_ACCESS_LIMIT" -> "There are too many active device grants to retire this device in one operation."
+        "AUTH_REQUIRED" -> "Sign in again to continue."
+        else -> "Could not reach the retirement service. Check your internet connection and retry."
+    }
+    is java.io.IOException -> "Check your internet connection, then retry."
+    else -> deviceAccessError(error)
 }

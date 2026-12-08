@@ -6,9 +6,9 @@ This protocol supplements the existing Wi-Fi provisioning UUIDs and replaces una
 
 - Device ID: full public Bluetooth address, uppercase hexadecimal without separators (12 characters), read with `esp_read_mac(..., ESP_MAC_BT)`.
 - Account ID: first 16 bytes of SHA-256 of the Firebase UID, encoded as 32 uppercase hexadecimal characters.
-- Device owner: an account ID plus a random 32-byte owner secret, persisted as one NVS record. A power cycle does not erase ownership. No remote factory reset or ownership transfer command exists.
+- Device owner: an account ID plus a random 32-byte owner secret, persisted as one NVS record. A power cycle keeps the owner record. Retirement replaces it over authenticated Bluetooth with a recoverable retirement record.
 - Android stores account/device secrets and the current HTTP session encrypted with AES-GCM under an Android Keystore key. Ciphertext is bound to its UID/device preference key with authenticated additional data.
-- Firestore `deviceCredentials/{deviceId}__{uid}` protects each credential. Only the owner may issue credentials; an additional driver can download their own credential only while the membership is ACTIVE. Primary owner credentials cannot be replaced. Keys are not included in public device claim records, logs, URLs, or UI.
+- Firestore `deviceCredentials/{deviceId}__{uid}` protects each credential. The Worker issues new credentials. An additional driver can download their own credential while the membership is ACTIVE. Primary owner credentials change through the retirement operation. Public claim markers carry no keys.
 
 Initial ownership assumes a trusted installation. Firmware does not independently consult Firebase to prove the first claimant owns the purchase. Protect initial USB setup and the pairing label; do not hand over an unclaimed device. Flash extraction/replacement is outside this prototype's protection.
 
@@ -39,7 +39,7 @@ All commands use the existing command characteristic; replies use the existing s
 | --- | --- |
 | `AUTH_HELLO` | Invalidate the connection's authentication and create a fresh random 16-byte nonce |
 | `AUTH_CHALLENGE\|deviceId\|nonce\|NEW` or `...\|CLAIMED` | App checks the full device ID against the selected BLE address and cached credential |
-| `CLAIM\|accountId\|ownerSecret` | Initial trusted owner enrollment only; persisted owner can never be overwritten; reply is a new challenge |
+| `CLAIM\|accountId\|ownerSecret` | Initial trusted enrollment for a camera with fresh authorization storage; reply is a new challenge |
 | `CERT1\|accountId\|serial\|driverKey` | Stage an additional-driver credential; reply `AUTH_CERT_PART` |
 | `CERT2\|certificate` | Verify owner MAC, device identity, serial, and revocation floor; reply `AUTH_CERT_READY` |
 | `AUTH\|accountId\|proof` | Verify `HMAC-SHA256(accountKey, "AUTH\|deviceId\|accountId\|nonce")`; consume nonce on success or failure |
@@ -48,6 +48,34 @@ All commands use the existing command characteristic; replies use the existing s
 | `AUTH_ERROR\|reason` | Reject the operation; app closes GATT and asks the user to retry or verify access |
 
 Challenges expire after 60 seconds. Authentication resets on disconnect. After `AUTH_OK`, the owner app first synchronizes its locally cached revocation floors, then sends `QUERY_CREDENTIALS`. Only then may `APPLY` or `CONNECT_SAVED` start Wi-Fi. Pending GATT writes are cleared on account changes and recheck the active account before dispatch.
+
+## Primary driver retirement
+
+### Sealed camera using the existing firmware
+
+The Android **Retire as primary driver** action changes account access in Firestore. The Worker keeps the existing hardware signing key in its private device record and signs a delegated credential for the successor. The successor manages access as the primary driver in DriveAlert and connects using the camera's existing Bluetooth pairing. Active additional drivers refresh their renewed grants.
+
+When there are no active additional drivers, the Worker releases the account registration. A verified Driver selects the camera in Device Connection, taps **Register device**, and completes Bluetooth and Wi-Fi setup. The first eligible registration wins in one transaction. This matches the initial signup and registration flow for the single-user capstone setup.
+
+Retirement records the former primary account for that camera. The account cannot register it directly on a later release. It can return as an additional driver through the usual invitation flow.
+
+The updated app verifies access online before Bluetooth setup, opening the camera, or starting monitoring. An active monitoring session can continue if internet drops. The existing camera firmware retains its hardware key, which an older app may still hold offline. This path enforces retirement in the current app and account service.
+
+### Key rotation with updated firmware
+
+- The authenticated owner first checks support with `AUTH_RETIRE_CHECK`. The Worker prepares one operation per device. An active additional driver must be selected when any exist. Membership changes pause until the camera confirms.
+- `AUTH_RETIRE|operationId|permit` requires the authenticated owner and a valid permit. The firmware durably replaces the owner record, invalidates BLE and HTTP authorization, and clears saved Wi-Fi details. It returns `AUTH_RETIRED|operationId|receipt`. A later `AUTH_HELLO` retrieves the receipt over paired Bluetooth if the phone lost the original response.
+- The Worker verifies the receipt and atomically promotes the chosen driver or makes the camera claimable. The public marker stays present. Registration after release requires the receipt and an explicit claim by a verified Driver. The Firestore ownership and receipt remain recoverable if Android loses the response.
+- The new primary driver's credential carries an enrollment proof. `AUTH_CLAIM1|accountId|ownerSecret` and `AUTH_CLAIM2|proof` install its key after validation, then return a fresh challenge. Other active drivers refresh their reissued keys. Pending invitations end.
+
+```text
+permit   = HMAC-SHA256(oldOwnerKey, "RETIRE|deviceId|operationId")
+receipt  = HMAC-SHA256(oldOwnerKey, "RETIRED|deviceId|operationId")
+claimKey = HMAC-SHA256(oldOwnerKey, "RECLAIM|deviceId|operationId")
+proof    = HMAC-SHA256(claimKey, "CLAIM|deviceId|operationId|accountId|newOwnerKey")
+```
+
+The operation ID is 16 random bytes in uppercase hex. Permit, receipt, claim key, and enrollment proof each use 64 uppercase hex characters. The Worker and the camera retain the claim key. Phones receive the permit or enrollment proof needed for their role.
 
 ## Camera handoff and HTTP
 
