@@ -74,8 +74,9 @@ export const authRepository = {
   },
   async checkVerification(user: User) {
     await reload(user)
-    if (!user.emailVerified) throw new Error('Your email is not verified yet. Open the link in your inbox, then try again.')
+    if (!user.emailVerified || auth.currentUser !== user) return null
     const token = await user.getIdTokenResult(true)
+    if (auth.currentUser !== user) return null
     const isAdmin = token.claims.drivealertAdmin === true
     if (!isAdmin) await this.finishPendingRegistration(user)
     return isAdmin

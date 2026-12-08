@@ -167,15 +167,16 @@ class DriverVisionRuntime @JvmOverloads constructor(
     private var calibrationPingJob: Job? = null
     private val calibrationPingGateway = com.lhordkent.drivealert.device.HttpCalibrationPingGateway()
 
-    private suspend fun mayUse(device: ProvisionedDevice, continueSession: Boolean = false): Boolean {
+    private suspend fun mayUse(device: ProvisionedDevice, continueSession: Boolean = false, verifyConnection: Boolean = false): Boolean {
         val uid = boundDriverId ?: return false
         if (device.driverUserId != uid || device.sessionToken == null || com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid != uid) return false
-        return (continueSession && monitoringController.state.isActive) || deviceAccess.allowed(uid, device.deviceId)
+        if (continueSession && monitoringController.state.isActive) return true
+        return if (verifyConnection) deviceAccess.allowedForConnection(uid, device.deviceId) else deviceAccess.allowed(uid, device.deviceId)
     }
 
     private fun accessDenied() {
         mutableState.update { it.copy(streamState = StreamConnectionState.SETUP_REQUIRED,
-            errorMessage = "Verify this device's access online in Device Connection. Existing connections need one registration after this update.") }
+            errorMessage = "Camera access could not be verified. Reconnect in Device Connection.") }
     }
     private val mutableState = MutableStateFlow(DriverVisionUiState())
     val state: StateFlow<DriverVisionUiState> = mutableState.asStateFlow()
@@ -438,9 +439,9 @@ class DriverVisionRuntime @JvmOverloads constructor(
         val expected = accountGeneration
         scope.launch {
             if (expected != accountGeneration) return@launch
-            val permitted = mayUse(device, continueSession = true)
+            val permitted = mayUse(device, continueSession = true, verifyConnection = true)
             if (expected != accountGeneration) return@launch
-            if (!permitted) { accessDenied(); return@launch }
+            if (!permitted) { stopStream(resetAlignment = false); accessDenied(); return@launch }
             if (expected == accountGeneration) startAuthorizedVision()
         }
     }
@@ -677,7 +678,7 @@ class DriverVisionRuntime @JvmOverloads constructor(
         monitoringAccessoryMode = accessoryMode
         monitoringStartJob = scope.launch {
             try {
-                if (!mayUse(device)) {
+                if (!mayUse(device, verifyConnection = true)) {
                     monitoringStarting = false
                     return@launch onFailure(IllegalStateException("Device access is not authorized for this account. Verify access in Device Connection."))
                 }
@@ -787,7 +788,7 @@ class DriverVisionRuntime @JvmOverloads constructor(
     fun previewWarningSound(sound: WarningSound, volume: PreferredVolume) {
         scope.launch {
             val device = activeDevice ?: return@launch
-            if (!mayUse(device, continueSession = true)) { accessDenied(); return@launch }
+            if (!mayUse(device, continueSession = true, verifyConnection = true)) { accessDenied(); return@launch }
             val delivery = withSpeakerRequest {
                 warningOutputGateway.activateSafely(WarningStage.STAGE_1.warningOutputCommand(sound, volume))
             }

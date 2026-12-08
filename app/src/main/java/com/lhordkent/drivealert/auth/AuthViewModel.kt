@@ -18,6 +18,8 @@ import com.google.firebase.auth.UserProfileChangeRequest
 import com.lhordkent.drivealert.data.profile.UserProfileRepository
 import com.lhordkent.drivealert.data.profile.formatProfileName
 import com.lhordkent.drivealert.notification.TrustedContactDeviceRegistrar
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 
@@ -30,6 +32,7 @@ class AuthViewModel(
     private var pendingEntry: AuthenticationEntry? = null
     private var lastEmailSentAt = 0L
     private var signingUp = false
+    private var sessionRefresh: Job? = null
     var state by mutableStateOf(AuthOperationState())
         private set
     var sessionState by mutableStateOf(AuthSessionState())
@@ -38,14 +41,20 @@ class AuthViewModel(
     private val authStateListener = FirebaseAuth.AuthStateListener { firebaseAuth ->
         val user = firebaseAuth.currentUser
         when {
-            user == null -> sessionState = AuthSessionState(isResolving = false)
+            user == null -> {
+                sessionRefresh?.cancel()
+                sessionState = AuthSessionState(isResolving = false)
+            }
             !user.isEmailVerified -> sessionState = AuthSessionState(isResolving = false, verificationEmail = user.email.orEmpty())
-            !signingUp -> completeVerifiedSession()
+            !signingUp -> refreshSession()
         }
     }
     val callbacks = AuthCallbacks(
         onSignIn = ::signIn, onSignUp = ::signUp, onResetPassword = ::resetPassword, onSignOut = ::signOut,
-        onCheckVerification = ::checkVerification, onResendVerification = { sendVerification() },
+        onCheckVerification = {
+            if (!state.isLoading && sessionState.verificationEmail != null) refreshSession(reloadUser = true)
+        },
+        onResendVerification = { sendVerification() },
         onChangeVerificationEmail = { sendVerification(it.trim()) },
     )
     init { auth.addAuthStateListener(authStateListener) }
@@ -99,14 +108,21 @@ class AuthViewModel(
         }
     }
 
-    private fun completeVerifiedSession(forceTokenRefresh: Boolean = false) {
+    private fun refreshSession(reloadUser: Boolean = false) {
         val user = auth.currentUser ?: return
-        if (!user.isEmailVerified) return
-        viewModelScope.launch {
+        if (sessionRefresh?.isActive == true) return
+        sessionRefresh = viewModelScope.launch {
             try {
+                if (reloadUser) user.reload().await()
+                if (auth.currentUser?.uid != user.uid) return@launch
+                if (!user.isEmailVerified) {
+                    sessionState = AuthSessionState(isResolving = false, verificationEmail = user.email.orEmpty())
+                    return@launch
+                }
                 val pendingProfile = pendingRegistrationStore?.read(user.uid, user.email.orEmpty())
                 // Refresh after verification, while preserving offline restoration for verified drivers.
-                if (forceTokenRefresh || pendingProfile != null) user.getIdToken(true).await()
+                if (reloadUser || pendingProfile != null) user.getIdToken(true).await()
+                if (auth.currentUser?.uid != user.uid) return@launch
                 pendingProfile?.let { profile ->
                     userProfileRepository?.create(profile)
                     pendingRegistrationStore?.clear(user.uid)
@@ -117,24 +133,15 @@ class AuthViewModel(
                     entry = pendingEntry ?: AuthenticationEntry.RESTORED)
                 pendingEntry = null
                 state = AuthOperationState()
+            } catch (error: CancellationException) {
+                throw error
             } catch (error: Exception) {
-                sessionState = AuthSessionState(isResolving = false, verificationEmail = user.email.orEmpty())
-                state = AuthOperationState(errorMessage = "Could not finish account setup. Check your connection and try again.")
-            }
-        }
-    }
-
-    private fun checkVerification() {
-        if (state.isLoading) return
-        val user = auth.currentUser ?: return
-        state = AuthOperationState(isLoading = true)
-        viewModelScope.launch {
-            try {
-                user.reload().await()
                 if (auth.currentUser?.uid != user.uid) return@launch
-                if (user.isEmailVerified) completeVerifiedSession(forceTokenRefresh = true)
-                else state = AuthOperationState(errorMessage = "Your email is not verified yet. Open the link in your inbox, then try again.")
-            } catch (error: Exception) { state = AuthOperationState(errorMessage = error.toAuthMessage()) }
+                sessionState = AuthSessionState(isResolving = false, verificationEmail = user.email.orEmpty())
+                if (user.isEmailVerified) {
+                    state = AuthOperationState(errorMessage = "Could not finish account setup. DriveAlert will try again automatically.")
+                }
+            }
         }
     }
 
@@ -150,6 +157,7 @@ class AuthViewModel(
             return
         }
         state = AuthOperationState(isLoading = true)
+        sessionRefresh?.cancel()
         viewModelScope.launch {
             try {
                 if (newEmail == null) user.sendEmailVerification().await()
@@ -157,7 +165,7 @@ class AuthViewModel(
                 lastEmailSentAt = android.os.SystemClock.elapsedRealtime()
                 state = AuthOperationState(successMessage = if (newEmail == null)
                     "Verification email sent. Check your inbox and spam folder."
-                    else "Check $newEmail for a link to confirm the new address. Then return and check verification.")
+                    else "Open the link sent to $newEmail, then return to DriveAlert.")
             } catch (error: Exception) { state = AuthOperationState(errorMessage = error.toAuthMessage()) }
         }
     }
@@ -174,6 +182,8 @@ class AuthViewModel(
     }
     private fun signOut() {
         if (state.isLoading) return
+        state = AuthOperationState(isLoading = true)
+        sessionRefresh?.cancel()
         viewModelScope.launch {
             runCatching { deviceRegistrar?.unregisterCurrentDevice() }
             auth.signOut()

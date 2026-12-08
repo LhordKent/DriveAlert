@@ -43,6 +43,8 @@ sealed interface ProvisioningEvent {
     data object WifiConnecting : ProvisioningEvent
     data object WifiConnectionFailed : ProvisioningEvent
     data class Provisioned(val ip: String?, val hostname: String? = null, val deviceId: String? = null) : ProvisioningEvent
+    data object RetirementReady : ProvisioningEvent
+    data class Retired(val receipt: com.lhordkent.drivealert.data.device.RetirementReceipt) : ProvisioningEvent
     data class Failed(val reason: String) : ProvisioningEvent
     data object Retry : ProvisioningEvent
     data object Reset : ProvisioningEvent
@@ -110,6 +112,7 @@ object ProvisioningReducer {
             stage = ProvisioningStage.FAILED,
             message = event.reason,
         )
+        ProvisioningEvent.RetirementReady, is ProvisioningEvent.Retired -> state
         ProvisioningEvent.Retry -> ProvisioningState(
             stage = ProvisioningStage.IDLE,
             message = "Ready to scan again.",

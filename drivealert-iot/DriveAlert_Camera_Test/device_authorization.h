@@ -10,6 +10,7 @@ String deviceId();
 uint32_t pairingPin();
 String command(const String &value);
 bool bleAuthorized();
+bool retired();
 void preserveHandoff();
 bool requireHttp(httpd_req_t *req);
 }

@@ -10,11 +10,18 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.CancellationException
 import com.lhordkent.drivealert.data.device.DeviceIdentity
+import com.lhordkent.drivealert.data.device.DeviceRetirementRepository
+import com.lhordkent.drivealert.data.device.DeviceRegistration
+import com.lhordkent.drivealert.data.device.RetirementReceipt
+import com.lhordkent.drivealert.data.device.RetirementRequest
 import com.lhordkent.drivealert.device.deviceAccessError
+import com.lhordkent.drivealert.device.deviceRetirementError
 
 data class DeviceSetupAuthorization(val deviceId: String? = null, val name: String = "DriveAlert device",
-    val checking: Boolean = false, val claimable: Boolean = false, val message: String? = null)
+    val checking: Boolean = false, val claimable: Boolean = false, val message: String? = null, val notice: String? = null,
+    val releasedOnline: Boolean = false)
 
 class WifiProvisioningViewModel(application: Application) : AndroidViewModel(application) {
     private val mutableState = MutableStateFlow(ProvisioningState())
@@ -31,7 +38,7 @@ class WifiProvisioningViewModel(application: Application) : AndroidViewModel(app
         val uid = authorizedAccount ?: error("Account changed")
         check(com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid == uid)
         val credential = checkNotNull(selectedCredential?.takeIf { it.deviceId == id })
-        if (credentials.saveSession(uid, id, token, additionalDriver = !credential.owner)) {
+        if (credentials.saveSession(uid, id, token, additionalDriver = !credential.owner && !credential.delegatedPrimary)) {
             mutableAdditionalDriverNotice.value = id
         }
     }, revocationProvider = {
@@ -42,6 +49,11 @@ class WifiProvisioningViewModel(application: Application) : AndroidViewModel(app
     private val repository = (application as DriveAlertApplication).container.provisionedDeviceRepository
     private val recoveryStore = BleSetupRecoveryStore(application)
     private val access = (application as DriveAlertApplication).container.deviceAccessRepository
+    private val retirement = DeviceRetirementRepository()
+    private val mutableRetirementRequest = MutableStateFlow<RetirementRequest?>(null)
+    val retirementRequest = mutableRetirementRequest.asStateFlow()
+    private var receipt: RetirementReceipt? = null
+    private var retiredOnCamera = false
     private val mutableAuthorization = MutableStateFlow(DeviceSetupAuthorization())
     val authorization = mutableAuthorization.asStateFlow()
     private var generation = 0L
@@ -57,6 +69,9 @@ class WifiProvisioningViewModel(application: Application) : AndroidViewModel(app
         client.retry()
         authorizedAccount = null
         selectedCredential = null
+        mutableRetirementRequest.value = null
+        receipt = null
+        retiredOnCamera = false
         mutableAdditionalDriverNotice.value = null
         generation++
         authorizationJob?.cancel()
@@ -68,17 +83,33 @@ class WifiProvisioningViewModel(application: Application) : AndroidViewModel(app
 
     fun startScan() = client.startScan(recoveryStore.load(driverUserId))
 
+    fun beginRetirement(request: RetirementRequest) {
+        retry()
+        mutableRetirementRequest.value = request
+    }
+
+    fun exitRetirement() {
+        if (mutableRetirementRequest.value == null) return
+        mutableRetirementRequest.value = null
+        retry()
+    }
+
     fun selectDevice(deviceId: String) {
         if (mutableAuthorization.value.checking) return
         val uid = driverUserId ?: return
         val expected = generation
         val canonical = DeviceIdentity.canonical(deviceId) ?: return
+        val retirementRequest = mutableRetirementRequest.value
+        if (retirementRequest != null && retirementRequest.deviceId != canonical) {
+            mutableAuthorization.value = DeviceSetupAuthorization(message = "Select ${retirementRequest.deviceName} to finish retirement.")
+            return
+        }
         val name = state.value.devices.firstOrNull { it.id == deviceId }?.name ?: "DriveAlert device"
         mutableAdditionalDriverNotice.value = null
         mutableAuthorization.value = DeviceSetupAuthorization(deviceId, name, checking = true)
         authorizationJob = viewModelScope.launch {
             try {
-                if (!access.allowed(uid, canonical)) access.refresh(uid)
+                if (retirementRequest != null || !access.allowedOffline(uid, canonical)) access.refresh(uid)
                 if (expected != generation) return@launch
                 if (access.allowed(uid, canonical)) {
                     authorizedAccount = uid
@@ -86,10 +117,22 @@ class WifiProvisioningViewModel(application: Application) : AndroidViewModel(app
                     mutableAuthorization.value = DeviceSetupAuthorization(deviceId, name)
                     client.connect(deviceId)
                 } else {
-                    val claimed = access.isClaimed(uid, canonical)
-                    if (expected == generation) mutableAuthorization.value = DeviceSetupAuthorization(deviceId, name,
-                        claimable = !claimed, message = if (claimed) "This device is registered to another account. Ask the primary driver to add you, then try connecting again." else null)
+                    val registration = access.registration(uid, canonical)
+                    if (expected != generation) return@launch
+                    if (registration == DeviceRegistration.REGISTERED) {
+                        // A released camera presents a receipt only over its paired BLE link.
+                        authorizedAccount = uid
+                        selectedCredential = null
+                        mutableAuthorization.value = DeviceSetupAuthorization(deviceId, name)
+                        client.connect(deviceId)
+                    } else {
+                        mutableAuthorization.value = DeviceSetupAuthorization(deviceId, name, claimable = true,
+                            releasedOnline = registration == DeviceRegistration.RELEASED_ONLINE)
+                    }
                 }
+            } catch (error: CancellationException) {
+                if (error !is kotlinx.coroutines.TimeoutCancellationException) throw error
+                if (expected == generation) mutableAuthorization.value = DeviceSetupAuthorization(deviceId, name, message = deviceAccessError(error))
             } catch (error: Exception) {
                 if (expected == generation) mutableAuthorization.value = DeviceSetupAuthorization(deviceId, name, message = deviceAccessError(error))
             }
@@ -105,20 +148,107 @@ class WifiProvisioningViewModel(application: Application) : AndroidViewModel(app
         mutableAuthorization.value = selected.copy(checking = true)
         authorizationJob = viewModelScope.launch {
             try {
-                access.claim(uid, requireNotNull(DeviceIdentity.canonical(address)), selected.name)
-                if (expected == generation && access.allowed(uid, requireNotNull(DeviceIdentity.canonical(address)))) {
+                val id = requireNotNull(DeviceIdentity.canonical(address))
+                val pending = receipt
+                if (selected.releasedOnline) {
+                    retirement.claimOnline(uid, id)
+                    access.refresh(uid)
+                } else if (pending != null) {
+                    retirement.claim(uid, id, pending)
+                    access.refresh(uid)
+                } else access.claim(uid, id, selected.name)
+                if (expected == generation && access.allowed(uid, id)) {
                     authorizedAccount = uid
-                    selectedCredential = credentials.load(uid, requireNotNull(DeviceIdentity.canonical(address)))
+                    selectedCredential = credentials.load(uid, id)
+                    receipt = null
+                    retiredOnCamera = false
                     mutableAuthorization.value = DeviceSetupAuthorization(address, selected.name)
-                    client.connect(address)
+                    if (pending == null) client.connect(address) else client.resumeOwnerSetup()
                 }
             } catch (error: Exception) {
-                if (expected == generation) mutableAuthorization.value = selected.copy(checking = false, message = deviceAccessError(error))
+                if (error is CancellationException && error !is kotlinx.coroutines.TimeoutCancellationException) throw error
+                if (expected == generation) mutableAuthorization.value = selected.copy(checking = false,
+                    message = if (receipt != null || selected.releasedOnline) deviceRetirementError(error) else deviceAccessError(error))
             }
         }
     }
 
-    fun dismissClaim() { if (!authorization.value.checking) mutableAuthorization.value = DeviceSetupAuthorization() }
+    fun dismissClaim() {
+        if (authorization.value.checking) return
+        if (receipt != null) retry() else mutableAuthorization.value = DeviceSetupAuthorization()
+    }
+
+    fun retireConnectedDevice() {
+        val request = mutableRetirementRequest.value ?: return
+        if (authorization.value.checking || state.value.stage != ProvisioningStage.CONNECTED_BLE ||
+            !state.value.credentialStatusKnown || selectedCredential?.takeIf { it.owner }?.deviceId != request.deviceId) return
+        mutableAuthorization.value = authorization.value.copy(checking = true, message = null, notice = null)
+        client.checkRetirementSupport()
+    }
+
+    private fun prepareRetirement() {
+        val request = mutableRetirementRequest.value ?: return
+        val uid = authorizedAccount ?: return
+        val expected = generation
+        authorizationJob = viewModelScope.launch {
+            try {
+                val permit = retirement.prepare(uid, request)
+                if (expected == generation && mutableRetirementRequest.value == request &&
+                    state.value.stage == ProvisioningStage.CONNECTED_BLE) client.retire(permit)
+            } catch (error: Exception) {
+                if (error is CancellationException) throw error
+                if (expected == generation) mutableAuthorization.value = authorization.value.copy(checking = false, message = deviceRetirementError(error))
+            }
+        }
+    }
+
+    fun finishRetirement() {
+        val current = receipt ?: return
+        val uid = authorizedAccount ?: return
+        val address = state.value.selectedDeviceId ?: return
+        val id = DeviceIdentity.canonical(address) ?: return
+        val expected = generation
+        val request = mutableRetirementRequest.value
+        val name = authorization.value.name
+        mutableAuthorization.value = DeviceSetupAuthorization(address, name, checking = true)
+        authorizationJob = viewModelScope.launch {
+            try {
+                val result = retirement.complete(uid, id, current)
+                if (expected != generation) return@launch
+                when {
+                    result.isOwner -> {
+                        access.refresh(uid)
+                        selectedCredential = checkNotNull(credentials.load(uid, id))
+                        receipt = null
+                        retiredOnCamera = false
+                        mutableAuthorization.value = DeviceSetupAuthorization(address, name)
+                        client.resumeOwnerSetup()
+                    }
+                    result.retired || request != null -> {
+                        access.forgetOwnership(uid, id)
+                        mutableRetirementRequest.value = null
+                        retry()
+                        mutableAuthorization.value = DeviceSetupAuthorization(notice =
+                            if (result.released) "You retired as primary driver of $name. Another driver can now register the camera."
+                            else "You retired as primary driver of $name. You no longer have access to this camera. The new primary driver can finish Bluetooth setup.")
+                    }
+                    result.released -> {
+                        access.forgetOwnership(uid, id)
+                        mutableAuthorization.value = DeviceSetupAuthorization(address, name, claimable = true)
+                    }
+                    else -> {
+                        access.forgetOwnership(uid, id)
+                        retry()
+                        mutableAuthorization.value = DeviceSetupAuthorization(message =
+                            "This camera has a new primary driver. They need to finish Bluetooth setup before drivers with access can connect.")
+                    }
+                }
+            } catch (error: Exception) {
+                if (error is CancellationException && error !is kotlinx.coroutines.TimeoutCancellationException) throw error
+                if (expected == generation) mutableAuthorization.value = DeviceSetupAuthorization(address, name, message = deviceRetirementError(error))
+            }
+        }
+    }
 
     fun acknowledgeAdditionalDriverNotice() {
         val uid = driverUserId ?: return
@@ -133,10 +263,10 @@ class WifiProvisioningViewModel(application: Application) : AndroidViewModel(app
         val canonical = DeviceIdentity.canonical(selectedId) ?: return
         val expected = generation
         viewModelScope.launch {
-            val permitted = access.allowed(uid, canonical)
+            val permitted = access.allowedForConnection(uid, canonical)
             if (expected != generation) return@launch
             if (permitted) command()
-            else dispatch(ProvisioningEvent.Failed("Device access is not authorized for this account. Open Settings → Subscriptions & Drivers to verify access online."))
+            else dispatch(ProvisioningEvent.Failed("Camera access could not be verified. Connect to the internet and check Additional Drivers."))
         }
     }
 
@@ -150,9 +280,17 @@ class WifiProvisioningViewModel(application: Application) : AndroidViewModel(app
 
     fun connectUsingSavedCredentials() = authorizedCommand(client::connectUsingSavedCredentials)
 
-    fun retry() = client.retry()
+    fun retry() {
+        authorizationJob?.cancel()
+        authorizedAccount = null
+        selectedCredential = null
+        receipt = null
+        retiredOnCamera = false
+        mutableAuthorization.value = DeviceSetupAuthorization()
+        client.retry()
+    }
 
-    fun resetAfterManualDisconnect() = client.retry()
+    fun resetAfterManualDisconnect() = retry()
 
     fun permissionDenied() = dispatch(ProvisioningEvent.Failed("Bluetooth permission is required for device setup."))
 
@@ -164,6 +302,19 @@ class WifiProvisioningViewModel(application: Application) : AndroidViewModel(app
 
     private fun dispatch(event: ProvisioningEvent) {
         if (event !is ProvisioningEvent.Provisioned) mutableState.update { current -> ProvisioningReducer.reduce(current, event) }
+        when (event) {
+            ProvisioningEvent.RetirementReady -> prepareRetirement()
+            is ProvisioningEvent.Retired -> {
+                receipt = event.receipt
+                retiredOnCamera = true
+                finishRetirement()
+            }
+            is ProvisioningEvent.Failed -> {
+                receipt = null
+                mutableAuthorization.update { it.copy(checking = false, claimable = false) }
+            }
+            else -> Unit
+        }
         if (event == ProvisioningEvent.BleReady) {
             val state = mutableState.value
             state.devices.firstOrNull { it.id == state.selectedDeviceId }?.let {
@@ -199,4 +350,6 @@ class WifiProvisioningViewModel(application: Application) : AndroidViewModel(app
             }
         }
     }
+
+    fun hasRetirementReceipt() = retiredOnCamera && receipt != null
 }

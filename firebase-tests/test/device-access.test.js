@@ -177,6 +177,46 @@ describe("DriveAlert device ownership and sandbox access", () => {
     await transition(driver, driver, "LEFT");
     await assert.rejects(getDoc(secret));
   });
+  it("freezes membership changes during retirement and keeps recovery records private", async () => {
+    const owner = await client("Owner"), driver = await client("Driver");
+    await claim(owner); await seedAccess(owner, driver, "active-access", true);
+    const retirementId = "AB".repeat(16);
+    const root = `http://${FIRESTORE}/v1/projects/${PROJECT}/databases/(default)/documents`;
+    const headers = { Authorization: "Bearer owner", "content-type": "application/json" };
+    const response = await fetch(`${root}/deviceOwnership/${DEVICE}?updateMask.fieldPaths=retirementId`, {
+      method: "PATCH", headers, body: JSON.stringify({ fields: { retirementId: { stringValue: retirementId } } }),
+    });
+    assert(response.ok, await response.text());
+    const recovery = await fetch(`${root}/deviceRetirements/${DEVICE}`, {
+      method: "PATCH", headers, body: JSON.stringify({ fields: { id: { stringValue: retirementId } } }),
+    });
+    assert(recovery.ok, await recovery.text());
+    await assert.rejects(transition(driver, driver, "LEFT"));
+    await assert.rejects(transition(owner, driver, "REMOVED"));
+    await assert.rejects(getDoc(doc(owner.db, "deviceRetirements", DEVICE)));
+    await assert.rejects(getDoc(doc(driver.db, "deviceRetirements", DEVICE)));
+  });
+  it("keeps the sealed camera signing key and former-driver records private", async () => {
+    const owner = await client("Owner"), driver = await client("Driver");
+    await claim(owner);
+    const root = `http://${FIRESTORE}/v1/projects/${PROJECT}/databases/(default)/documents`;
+    const headers = { Authorization: "Bearer owner", "content-type": "application/json" };
+    const response = await fetch(`${root}/deviceHardwareKeys/${DEVICE}`, {
+      method: "PATCH", headers, body: JSON.stringify({ fields: { secret: { stringValue: KEY } } }),
+    });
+    assert(response.ok, await response.text());
+    await assert.rejects(getDoc(doc(owner.db, "deviceHardwareKeys", DEVICE)));
+    await assert.rejects(getDoc(doc(driver.db, "deviceHardwareKeys", DEVICE)));
+    await assert.rejects(updateDoc(doc(owner.db, "deviceHardwareKeys", DEVICE), { secret: "EF".repeat(32) }));
+    const formerPath = `deviceRetirements/${DEVICE}/formerDrivers/${driver.uid}`;
+    const history = await fetch(`${root}/${formerPath}`, {
+      method: "PATCH", headers, body: JSON.stringify({ fields: { former: { booleanValue: true } } }),
+    });
+    assert(history.ok, await history.text());
+    await assert.rejects(getDoc(doc(owner.db, formerPath)));
+    await assert.rejects(getDoc(doc(driver.db, formerPath)));
+    await assert.rejects(deleteDoc(doc(driver.db, formerPath)));
+  });
   it("allows only the server to create new payment grants and keeps receipts private", async () => {
     const owner = await client("Owner"), driver = await client("Driver");
     await claim(owner);

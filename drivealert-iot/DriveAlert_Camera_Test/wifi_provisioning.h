@@ -18,7 +18,7 @@ class WifiProvisioningManager {
   void loop();
   bool takeProvisioningSuccess();
   bool hasStoredCredentials();
-  void clearWifiCredentials();
+  bool clearWifiCredentials();
   String deviceHostname() const;
 
   void handleSsidWrite(const String &value);

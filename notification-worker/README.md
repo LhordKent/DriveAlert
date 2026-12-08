@@ -40,7 +40,7 @@ Configure these values as Worker secrets:
 
 - `MAYA_SANDBOX_PUBLIC_KEY` and `MAYA_SANDBOX_SECRET_KEY` from Maya Sandbox. The school demo uses the published Sandbox Party 2 credentials.
 - `FIREBASE_CHECKOUT_CLIENT_EMAIL` and `FIREBASE_CHECKOUT_PRIVATE_KEY` from a separate Firestore service account.
-  Its custom role needs `datastore.databases.get` and `datastore.entities.get`, `.list`, `.create`, and `.update`.
+  Its custom role needs `datastore.databases.get` and `datastore.entities.get`, `.list`, `.create`, `.update`, and `.delete`. Retirement deletes the previous camera-owner credential and removes the ownership record when releasing a camera.
   Keep the existing notification and admin reader credentials in their current roles.
 
 With dedicated Maya Sandbox credentials, register `/v1/maya-sandbox/webhook` on the Worker HTTPS origin for

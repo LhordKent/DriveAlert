@@ -17,6 +17,8 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import com.lhordkent.drivealert.data.connection.DeviceDriverDetails
 import com.lhordkent.drivealert.data.device.DriverCheckoutStatus
+import com.lhordkent.drivealert.data.device.DeviceOwnership
+import com.lhordkent.drivealert.data.device.RetirementRequest
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.liveRegion
@@ -30,9 +32,15 @@ import com.lhordkent.drivealert.device.DeviceDriverInviteTarget
 import com.lhordkent.drivealert.ui.theme.*
 
 private val visibleDriverAccess = setOf("PENDING", "ACTIVE")
+private const val ADDITIONAL_DRIVER_CHECKOUT_PRICE = "₱500.00"
 
 @Composable
-fun DeviceDriversPanel(viewModel: DeviceDriversViewModel, userId: String?) {
+fun DeviceDriversPanel(
+    viewModel: DeviceDriversViewModel,
+    userId: String?,
+    onResumeRetirement: (RetirementRequest) -> Unit = {},
+    onRetire: (RetirementRequest) -> Unit = viewModel::retireOnline,
+) {
     val state by viewModel.state.collectAsState()
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -68,7 +76,7 @@ fun DeviceDriversPanel(viewModel: DeviceDriversViewModel, userId: String?) {
         state, { detailsRefresh++; viewModel.refresh() }, viewModel::selectDevice, viewModel::setInviteInput,
         viewModel::lookup, viewModel::confirmActivation, viewModel::dismissTarget, viewModel::transition,
         viewModel::setInviteByEmail, details,
-        viewModel::checkCheckout, openCheckout,
+        viewModel::checkCheckout, openCheckout, onRetire, onResumeRetirement,
     )
 }
 
@@ -86,8 +94,11 @@ internal fun DeviceDriversContent(
     details: Map<String, DeviceDriverDetails> = emptyMap(),
     onCheckCheckout: (String) -> Unit = {},
     onOpenCheckout: (String) -> Unit = {},
+    onRetire: (RetirementRequest) -> Unit = {},
+    onResumeRetirement: (RetirementRequest) -> Unit = {},
 ) {
     var removal by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var retirementDevice by remember { mutableStateOf<DeviceOwnership?>(null) }
     val savedOwners = state.grants.filter { it.status == "OWNER" && it.allowed }
     val sharedDevices = state.overview.incoming.filter { it.status in visibleDriverAccess }
     GroupSurface {
@@ -102,15 +113,15 @@ internal fun DeviceDriversContent(
                 Spacer(Modifier.height(20.dp))
                 Text("You are the primary driver", style = MaterialTheme.typography.titleLarge, color = TextPrimary)
                 savedOwners.forEach { Text(it.displayName, style = MaterialTheme.typography.titleMedium, color = TextPrimary, modifier = Modifier.padding(top = 8.dp)) }
-                Text("Primary access is saved for offline use. Refresh online to manage additional drivers.", color = TextSecondary, modifier = Modifier.padding(top = 8.dp))
+                Text("Connect to the internet to verify camera access and manage additional drivers.", color = TextSecondary, modifier = Modifier.padding(top = 8.dp))
             } else if (state.overview.owned.isEmpty() && sharedDevices.isEmpty()) {
                 Spacer(Modifier.height(16.dp))
                 Text("No registered device loaded", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
-                Text("Open Device Connection in Setup & Device to register a nearby device. Internet is needed to register or add drivers. Daily monitoring works offline.", color = TextSecondary)
+                Text("Open Device Connection in Setup & Device to register a nearby camera. Internet is needed to start camera access.", color = TextSecondary)
                 state.grants.filter { grant ->
                     grant.allowed && state.overview.incoming.none { it.deviceId == grant.deviceId }
                 }.forEach {
-                    Text("${it.displayName} · ${if (it.status == "OWNER") "Primary driver" else "Additional driver"} · Offline access saved", color = TextSecondary, modifier = Modifier.padding(top = 8.dp))
+                    Text("${it.displayName} · ${if (it.status == "OWNER") "Primary driver" else "Additional driver"} · Verify online", color = TextSecondary, modifier = Modifier.padding(top = 8.dp))
                 }
             }
             if (state.overview.owned.size > 1) {
@@ -137,6 +148,20 @@ internal fun DeviceDriversContent(
                 val additionalDrivers = state.overview.managed.filter {
                     it.deviceId == device.deviceId && it.status in visibleDriverAccess
                 }
+                Spacer(Modifier.height(8.dp))
+                SecondaryButton(
+                    if (device.retirementId != null) "Finish retirement" else "Retire as primary driver",
+                    {
+                        if (device.retirementId == null) retirementDevice = device
+                        else onResumeRetirement(RetirementRequest(device.deviceId, device.displayName, device.retirementSuccessor,
+                            additionalDrivers.firstOrNull { it.driverUserId == device.retirementSuccessor }?.driverDisplayName))
+                    },
+                    enabled = !state.busy,
+                )
+                if (device.retirementId != null) {
+                    Text("Reconnect to the camera over Bluetooth to finish. Driver access changes are paused.",
+                        color = TextSecondary, style = MaterialTheme.typography.bodySmall)
+                }
                 if (additionalDrivers.isEmpty()) {
                     Text("No additional drivers yet.", color = TextSecondary, modifier = Modifier.padding(top = 8.dp))
                 }
@@ -150,18 +175,18 @@ internal fun DeviceDriversContent(
                     )
                     Spacer(Modifier.height(8.dp))
                     if (member.status == "PENDING") {
-                        PrimaryButton("Activate access", { onTransition(member.id, "ACTIVE") }, enabled = !state.busy)
+                        PrimaryButton("Activate access", { onTransition(member.id, "ACTIVE") }, enabled = !state.busy && device.retirementId == null)
                         Spacer(Modifier.height(8.dp))
                         SecondaryButton(
                             "Cancel invitation",
                             { removal = member.id to "CANCELLED" },
-                            enabled = !state.busy,
+                            enabled = !state.busy && device.retirementId == null,
                         )
                     } else {
                         PrimaryButton(
                             "Remove driver",
                             { removal = member.id to "REMOVED" },
-                            enabled = !state.busy,
+                            enabled = !state.busy && device.retirementId == null,
                             containerColor = DriveRedPressed,
                         )
                     }
@@ -241,7 +266,7 @@ internal fun DeviceDriversContent(
                         Text(email, style = MaterialTheme.typography.bodySmall, color = TextSecondary)
                     }
                     Text(
-                        "Access saved for offline use. To pair over Bluetooth, open Device Connection in Setup & Device.",
+                        "To connect, go online and open Device Connection in Setup & Device.",
                         color = TextSecondary,
                         modifier = Modifier.padding(top = 8.dp),
                     )
@@ -259,6 +284,47 @@ internal fun DeviceDriversContent(
             SecondaryButton(if (state.busy) "Updating access…" else "Refresh access online", onRefresh, enabled = !state.busy)
         }
     }
+    retirementDevice?.let { device ->
+        val active = state.overview.managed.filter { it.deviceId == device.deviceId && it.status == "ACTIVE" }
+        var successor by remember(device.deviceId) { mutableStateOf<String?>(null) }
+        val selected = active.firstOrNull { it.driverUserId == successor }
+        AlertDialog(
+            onDismissRequest = { retirementDevice = null },
+            title = { Text("Retire as primary driver?") },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(device.displayName, style = MaterialTheme.typography.titleMedium)
+                    Text("Retiring is free. You’ll lose access to this camera and can’t register it again yourself.")
+                    Text("To use it again, the new primary driver must add you through a one-time $ADDITIONAL_DRIVER_CHECKOUT_PRICE sandbox checkout. No real charge.")
+                    if (active.isEmpty()) {
+                        Text("The next driver can register this camera in Device Connection. Pending invitations will end.")
+                    } else {
+                        Text("Choose the additional driver who will take over.")
+                        active.forEach { driver ->
+                            val isSelected = driver.driverUserId == successor
+                            Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                                .selectable(selected = isSelected, role = Role.RadioButton, onClick = { successor = driver.driverUserId }),
+                                verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                                RadioButton(selected = isSelected, onClick = null)
+                                Spacer(Modifier.width(12.dp))
+                                Text(driver.driverDisplayName)
+                            }
+                        }
+                    }
+                    Text(if (device.onlineManaged) "Park and stay online to finish."
+                        else "Park and stay online, then connect to the camera over Bluetooth to finish.")
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    retirementDevice = null
+                    onRetire(RetirementRequest(device.deviceId, device.displayName, selected?.driverUserId, selected?.driverDisplayName,
+                        device.registrationId, device.onlineManaged))
+                }, enabled = !state.busy && (active.isEmpty() || selected != null)) { Text("Confirm retirement") }
+            },
+            dismissButton = { TextButton(onClick = { retirementDevice = null }) { Text("Cancel") } },
+        )
+    }
     state.target?.let { target ->
         val deviceName = state.overview.owned.firstOrNull { it.deviceId == state.selectedDeviceId }?.displayName
         AlertDialog(
@@ -273,7 +339,7 @@ internal fun DeviceDriversContent(
                     deviceName?.let { Text(it, color = TextSecondary) }
                     if (target is DeviceDriverInviteTarget.ByEmail) Text(target.match.email, color = TextSecondary)
                     HorizontalDivider(color = Border)
-                    Text("₱500.00 · One-time payment", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
+                    Text("$ADDITIONAL_DRIVER_CHECKOUT_PRICE · One-time payment", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
                     Text(
                         "Sandbox only. No real charge. Use a test card.",
                         style = MaterialTheme.typography.bodySmall,

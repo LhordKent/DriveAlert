@@ -9,6 +9,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -16,10 +17,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import com.lhordkent.drivealert.auth.AuthCallbacks
 import com.lhordkent.drivealert.auth.AuthOperationState
 import com.lhordkent.drivealert.auth.AuthValidation
@@ -27,6 +31,7 @@ import com.lhordkent.drivealert.auth.SignUpInput
 import com.lhordkent.drivealert.ui.theme.DriveRed
 import com.lhordkent.drivealert.ui.theme.TextPrimary
 import com.lhordkent.drivealert.ui.theme.TextSecondary
+import kotlinx.coroutines.delay
 
 @Composable
 fun StarterScreen(
@@ -331,15 +336,25 @@ fun ForgotPasswordScreen(
 @Composable
 fun VerifyEmailScreen(email: String, callbacks: AuthCallbacks, state: AuthOperationState) {
     var newEmail by rememberSaveable(email) { mutableStateOf("") }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(lifecycle, email, callbacks.onCheckVerification) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            while (true) {
+                callbacks.onCheckVerification()
+                delay(5_000)
+            }
+        }
+    }
     AuthPage {
         BrandHeader()
         Spacer(Modifier.height(40.dp))
-        ScreenTitle("Verify your email", "Verify $email to continue. Open the email link, then return here. Use Resend if you need a link, and check your spam folder.")
+        ScreenTitle(
+            "Verify your email",
+            "Open the link sent to $email, then return here. DriveAlert will continue automatically. Check your spam folder if you can't find the email.",
+        )
         Spacer(Modifier.height(24.dp))
         AuthStatusBanner(state.errorMessage, state.successMessage)
         Spacer(Modifier.height(16.dp))
-        PrimaryAuthButton("I've verified my email", callbacks.onCheckVerification, loading = state.isLoading)
-        Spacer(Modifier.height(12.dp))
         SecondaryAuthButton("Resend verification email", callbacks.onResendVerification, enabled = !state.isLoading)
         Spacer(Modifier.height(28.dp))
         AuthTextField(newEmail, { newEmail = it }, "Correct email address", enabled = !state.isLoading,

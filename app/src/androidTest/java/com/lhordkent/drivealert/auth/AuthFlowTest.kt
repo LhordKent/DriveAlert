@@ -15,6 +15,7 @@ import com.lhordkent.drivealert.ui.DriveAlertApp
 import com.lhordkent.drivealert.ui.auth.AuthTestTags
 import com.lhordkent.drivealert.ui.theme.DriveAlertTheme
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 
@@ -34,8 +35,8 @@ class AuthFlowTest {
             }
         }
         composeRule.onNodeWithText("Verify your email").assertIsDisplayed()
-        composeRule.onNodeWithText("I've verified my email").performClick()
-        composeRule.runOnIdle { assertEquals(1, checks) }
+        composeRule.onNodeWithText("I've verified my email").assertDoesNotExist()
+        composeRule.runOnIdle { assertTrue(checks > 0) }
         composeRule.onNodeWithText("Choose your view").assertDoesNotExist()
     }
 

@@ -8,7 +8,7 @@ import { profileRepository } from '../../repositories/profileRepository'
 import { connectionRepository } from '../../repositories/connectionRepository'
 import { stageRecordRepository } from '../../repositories/stageRecordRepository'
 import { trustedDriverStateRepository } from '../../repositories/trustedDriverStateRepository'
-import { isIncomingDriverInvitation } from '../../lib/domain'
+import { isIncomingDriverInvitation, isUnreadStageRecord } from '../../lib/domain'
 import {
   type DriverRecordState,
   type PortalError,
@@ -82,10 +82,7 @@ export function PortalProvider({ children }: { children: ReactNode }) {
 
   const withUnread = useCallback((state: DriverRecordState): DriverRecordState => ({
     ...state,
-    unreadCount: state.records.filter((record) => {
-      const receivedAt = record.uploadedAt
-      return receivedAt != null && (state.lastViewedAt == null || receivedAt.toMillis() > state.lastViewedAt.toMillis())
-    }).length,
+    unreadCount: state.records.filter((record) => isUnreadStageRecord(record, state.lastViewedAt)).length,
   }), [])
 
   const recordsByDriver = useMemo(() => Object.fromEntries(approvedDrivers.map(({ driverUserId }) => {

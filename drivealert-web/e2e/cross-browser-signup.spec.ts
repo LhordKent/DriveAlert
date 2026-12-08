@@ -41,6 +41,7 @@ async function register(page: Page, withFullName = false) {
   await page.getByLabel('Confirm password').fill(PASSWORD)
   await page.getByRole('button', { name: 'Create account' }).click()
   await expect(page.getByRole('heading', { name: 'Verify your email' })).toBeVisible()
+  await expect.poll(verificationLink, { message: 'verification email', timeout: 10_000 }).toBeTruthy()
 }
 
 async function verificationLink() {
@@ -50,8 +51,6 @@ async function verificationLink() {
 }
 
 async function confirmEmailIn(page: Page) {
-  // The "Verify your email" screen can render before the emulator records the email, so wait for it.
-  await expect.poll(verificationLink, { message: 'verification email', timeout: 10_000 }).toBeTruthy()
   await page.goto((await verificationLink())!)
   await expect(page.getByText(/has been verified|successfully verified/i)).toBeVisible()
 }
@@ -88,11 +87,16 @@ async function pendingDraftCount() {
   return body.documents?.length ?? 0
 }
 
-test('prepares a verified website signup for Android to finish first', async ({ page }) => {
+test('prepares a verified website signup for Android to finish first', async ({ page, browser }) => {
   test.skip(!androidFixturePath, 'Requires a selected Android integration run.')
   await register(page, true)
-  const emailLink = await page.context().newPage()
-  await confirmEmailIn(emailLink)
+  await page.close()
+  const emailLink = await browser.newPage()
+  try {
+    await confirmEmailIn(emailLink)
+  } finally {
+    await emailLink.close()
+  }
   expect(await storedProfiles()).toHaveLength(0)
   expect(await pendingDraftCount()).toBe(1)
   await writeFile(androidFixturePath!, JSON.stringify({ email: EMAIL }))
@@ -107,6 +111,7 @@ test.describe('sign up in Chrome, finish in Brave', () => {
     const brave = await launch('brave')
 
     await register(chrome, true)
+    await chrome.goto('about:blank')
     await confirmEmailIn(brave)
     await signIn(brave)
 
@@ -124,8 +129,8 @@ test.describe('sign up in Chrome, finish in Brave', () => {
     expect(await connectionCodeOwners()).toBe(1)
     expect(await pendingDraftCount()).toBe(0)
 
-    // Returning to the original Chrome tab must not create a second profile or a second code.
-    await chrome.getByRole('button', { name: "I've verified my email" }).click()
+    // Restoring the original Chrome session reuses the profile and code created in Brave.
+    await chrome.goto('/auth/register')
     await expect(chrome.getByRole('heading', { name: 'Dashboard' })).toBeVisible()
     const after = await storedProfiles()
     expect(after).toHaveLength(1)
@@ -145,8 +150,8 @@ test.describe('sign up in Chrome, finish in Brave', () => {
     const link = await brave.context().newPage()
     await confirmEmailIn(link)
     await link.close()
-    await brave.getByRole('button', { name: "I've verified my email" }).click()
-    await expect(brave.getByRole('heading', { name: 'Dashboard' })).toBeVisible()
+    await brave.bringToFront()
+    await expect(brave.getByRole('heading', { name: 'Dashboard' })).toBeVisible({ timeout: 15_000 })
 
     const [profile] = await storedProfiles()
     expect(profile).toMatchObject({ firstName: 'Mara', lastName: 'Santos', phoneNumber: '09000000000' })
@@ -158,6 +163,7 @@ test.describe('sign up in Chrome, finish in Brave', () => {
     const brave = await launch('brave')
     const secondTab = await brave.context().browser()!.newPage({ baseURL: test.info().project.use.baseURL })
     await register(chrome, true)
+    await chrome.goto('about:blank')
     await confirmEmailIn(brave)
     await Promise.all([signIn(brave), signIn(secondTab)])
     await Promise.all([brave, secondTab].map((page) => expect(page.getByRole('heading', { name: 'Dashboard' })).toBeVisible()))

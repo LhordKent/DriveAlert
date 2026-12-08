@@ -1,0 +1,72 @@
+import AxeBuilder from '@axe-core/playwright'
+import { expect, test } from '@playwright/test'
+import { addStageRecord, approveTrustedRequest, clearEmulators, createEmulatorUser, disposeFixtureApps, requestFromDriver } from './firebase-fixtures'
+
+test.beforeEach(async () => clearEmulators())
+test.afterEach(async () => disposeFixtureApps())
+
+test('the bell receives live alerts and requests and clears them after review', async ({ page }, testInfo) => {
+  const contact = await createEmulatorUser('Contact', 'TRUSTED_CONTACT', 'DA' + '3'.repeat(26))
+  const driver = await createEmulatorUser('Driver', 'DRIVER', 'DA' + '2'.repeat(26))
+  const requester = await createEmulatorUser('Requester', 'DRIVER', 'DA' + '4'.repeat(26))
+  await requestFromDriver(driver, contact)
+  const { approvedAt } = await approveTrustedRequest(driver, contact)
+
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.goto('/auth/sign-in')
+  await expect(page.getByRole('button', { name: 'Notifications' })).toHaveCount(0)
+  await page.getByLabel('Email').fill(contact.email)
+  await page.getByLabel('Password').fill(contact.password)
+  await page.getByRole('button', { name: 'Sign in' }).click()
+  await expect(page.getByRole('heading', { name: 'Dashboard' })).toBeVisible()
+
+  const bell = page.getByRole('button', { name: /^Notifications/ })
+  const panel = page.getByRole('region', { name: 'Notifications' })
+  const driverAlert = panel.getByRole('link', { name: /Driver Tester.*unread shared alert/ })
+  const requests = panel.getByRole('link', { name: /Connection requests/ })
+
+  await bell.click()
+  await expect(panel).toContainText('You have no unread alerts or pending requests.')
+  await addStageRecord(driver, approvedAt)
+  await requestFromDriver(requester, contact)
+  await addStageRecord(requester, approvedAt)
+  await expect(bell).toHaveAccessibleName('Notifications, 1 unread alert, 1 pending request')
+  await expect(driverAlert).toBeVisible()
+  await expect(requests).toBeVisible()
+  await expect(panel.getByText('Requester Tester')).toHaveCount(0)
+  await page.screenshot({ path: testInfo.outputPath('notifications-desktop.png') })
+  expect((await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze()).violations).toEqual([])
+
+  await bell.focus()
+  await page.keyboard.press('Tab')
+  await expect(driverAlert).toBeFocused()
+  await page.keyboard.press('Escape')
+  await expect(panel).toBeHidden()
+  await expect(bell).toBeFocused()
+
+  await page.getByRole('link', { name: 'Settings', exact: true }).click()
+  await page.getByRole('radio', { name: 'Light', exact: true }).check()
+  await page.setViewportSize({ width: 390, height: 844 })
+  await bell.click()
+  await expect(driverAlert).toBeVisible()
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390)
+  await page.screenshot({ path: testInfo.outputPath('notifications-mobile.png') })
+  expect((await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze()).violations).toEqual([])
+
+  await driverAlert.click()
+  await expect(page.getByRole('heading', { name: 'Shared alert history' })).toBeVisible()
+  await expect(bell).toHaveAccessibleName('Notifications, 1 pending request')
+  await expect(panel).toBeHidden()
+  await page.reload()
+  await expect(bell).toHaveAccessibleName('Notifications, 1 pending request')
+
+  await bell.click()
+  await requests.click()
+  await expect(page.getByRole('heading', { name: 'Requests', exact: true })).toBeVisible()
+  await page.getByRole('button', { name: 'Decline' }).click()
+  await expect(bell).toHaveAccessibleName('Notifications')
+  await bell.click()
+  await expect(panel).toContainText('You have no unread alerts or pending requests.')
+  await page.getByRole('button', { name: 'Open navigation' }).click()
+  await expect(panel).toBeHidden()
+})

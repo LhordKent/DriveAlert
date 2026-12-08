@@ -43,6 +43,32 @@ class DeviceAccessStorageTest {
         } finally { db.close() }
     }
 
+    @Test fun promotionReplacesAHigherMembershipRevisionAndRetirementClearsAccess() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val user = java.util.UUID.randomUUID().toString()
+        val device = "AABBCCDDEEFF"
+        val db = Room.inMemoryDatabaseBuilder(context, DriveAlertDatabase::class.java).build()
+        val store = DeviceCredentialStore(context)
+        try {
+            val dao = db.deviceAccessDao()
+            val previous = DeviceAccessGrant(user, device, "old-owner", "Camera", "ACTIVE", 5, 100)
+            dao.saveVerified(previous)
+            val promoted = previous.copy(ownerUserId = user, status = "OWNER", revision = 1)
+            dao.saveOwnership(promoted)
+            val key = DeviceCredential(device, "00".repeat(16), "AB".repeat(32), true,
+                certificate = "CD".repeat(32), registrationId = "EF".repeat(16))
+            store.save(user, key)
+            store.saveSession(user, device, "BB".repeat(32))
+            assertEquals(promoted, dao.get(user, device))
+            assertEquals(key, store.load(user, device))
+            store.forgetAuthorization(user, device)
+            dao.removeOwnership(user, device)
+            assertNull(dao.get(user, device))
+            assertNull(store.load(user, device))
+            assertNull(store.session(user, device))
+        } finally { db.close() }
+    }
+
     @Test fun keystoreCacheSurvivesRecreationAndSeparatesAccountSecrets() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val credential = DeviceCredential("AABBCCDDEEFF", "00".repeat(16), "AB".repeat(32), true)

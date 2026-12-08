@@ -9,7 +9,7 @@ import { portalValue, profile } from '../testData'
 vi.mock('../../src/repositories/authRepository', () => ({ authRepository: { logout: vi.fn() } }))
 
 function renderGuard(authenticated: boolean, overrides = {}, verified = true) {
-  return render(<MemoryRouter initialEntries={['/dashboard']}><AuthContext.Provider value={{ user: authenticated ? ({ uid: profile.uid } as never) : null, loading: false, verified, isAdmin: false, refreshVerification: async () => {} }}><PortalContext.Provider value={portalValue(overrides)}><Routes><Route element={<ProtectedRoute />}><Route path="/dashboard" element={<h1>Private dashboard</h1>} /></Route><Route path="/auth/sign-in" element={<h1>Sign in route</h1>} /></Routes></PortalContext.Provider></AuthContext.Provider></MemoryRouter>)
+  return render(<MemoryRouter initialEntries={['/dashboard']}><AuthContext.Provider value={{ user: authenticated ? ({ uid: profile.uid } as never) : null, loading: false, verified, isAdmin: false, verificationError: null }}><PortalContext.Provider value={portalValue(overrides)}><Routes><Route element={<ProtectedRoute />}><Route path="/dashboard" element={<h1>Private dashboard</h1>} /></Route><Route path="/auth/sign-in" element={<h1>Sign in route</h1>} /></Routes></PortalContext.Provider></AuthContext.Provider></MemoryRouter>)
 }
 
 describe('protected route gates', () => {
@@ -31,7 +31,7 @@ describe('protected route gates', () => {
 
 function renderAdmin(path: string, isAdmin: boolean, verified = true, authenticated = true) {
   return render(<MemoryRouter initialEntries={[path]}><AuthContext.Provider value={{
-    user: authenticated ? ({ uid: 'separate-admin' } as never) : null, loading: false, verified, isAdmin, refreshVerification: async () => {},
+    user: authenticated ? ({ uid: 'separate-admin' } as never) : null, loading: false, verified, isAdmin, verificationError: null,
   }}><Routes>
     <Route element={<PublicOnlyRoute />}><Route path="/auth/sign-in" element={<h1>Sign in route</h1>} /></Route>
     <Route element={<AdminRoute />}><Route path="/admin" element={<h1>Device directory</h1>} /></Route>

@@ -14,6 +14,7 @@ type Status = 'VERIFYING' | 'PENDING' | 'SUCCEEDED' | 'NEEDS_ATTENTION' | 'FAILE
 type Order = {
   id: string; ownerUid: string; deviceId: string; driverUid: string; driverName: string; driverCode: string;
   ownerCode: string; creationRetriedAt?: number; status: Status; createdAtMs: number; nextCheckAt: number; providerId: string | null; url: string | null;
+  registrationId?: string;
 }
 type Target = { uid: string; code: string }
 type Read = Map<string, CheckoutDocument>
@@ -30,7 +31,7 @@ export function publicOrder(order: Order) {
   }
 }
 
-function accountActive(profile: CheckoutDocument | undefined): boolean {
+export function accountActive(profile: CheckoutDocument | undefined): boolean {
   return profile?.data.accountStatus === 'ACTIVE' && ['DRIVER', 'BOTH'].includes(String(profile.data.userRole)) &&
     profile.data.deactivatedAt == null
 }
@@ -40,6 +41,7 @@ function orderPath(id: string): string { return checkoutCollection + '/' + id }
 function slotPath(device: string, target: string): string { return 'sandboxCheckoutSlots/' + device + '__' + target }
 function codePath(code: string): string { return 'connectionCodes/' + code }
 function ownerPath(device: string): string { return 'deviceOwnership/' + device }
+export function hardwareKeyPath(device: string): string { return 'deviceHardwareKeys/' + device }
 function parse(doc: CheckoutDocument): Order { return doc.data as Order }
 
 function change(read: Read, path: string, data: CheckoutWrite['data']): CheckoutWrite {
@@ -57,7 +59,7 @@ function paymentStatus(payment: MayaPayment): Status {
   }
 }
 
-function hex(bytes: ArrayBuffer): string {
+export function hex(bytes: ArrayBuffer): string {
   return Array.from(new Uint8Array(bytes), (byte) => byte.toString(16).padStart(2, '0')).join('').toUpperCase()
 }
 
@@ -102,9 +104,12 @@ export class DeviceCheckoutService {
     const created = await this.store.transaction<string | null>(
       [ownerPath(deviceId), slot, ownerProfilePath, targetProfilePath, codePath(target.code), membershipPath],
       async (read) => {
-        if (read.get(ownerPath(deviceId))?.data.ownerUserId !== ownerUid) throw new CheckoutError(403, 'PRIMARY_DRIVER_REQUIRED')
+        const ownership = read.get(ownerPath(deviceId))?.data
+        if (ownership?.ownerUserId !== ownerUid) throw new CheckoutError(403, 'PRIMARY_DRIVER_REQUIRED')
+        if (ownership.retirementId) throw new CheckoutError(409, 'RETIREMENT_IN_PROGRESS')
+        const registrationId = String(ownership.registrationId ?? '')
         const existing = read.get(slot)?.data
-        if (existing?.open === true && existing.ownerUid === ownerUid) {
+        if (existing?.open === true && existing.ownerUid === ownerUid && (existing.registrationId ?? '') === registrationId) {
           return { result: String(existing.orderId), writes: [] }
         }
         if (!this.allowNew) throw new CheckoutError(503, 'SANDBOX_CHECKOUT_PAUSED')
@@ -121,12 +126,12 @@ export class DeviceCheckoutService {
         }
         const order: Order = {
           id, ownerUid, deviceId, driverUid: target.uid, driverName: String(entry.displayName || 'DriveAlert driver').slice(0, 180),
-          driverCode: target.code, ownerCode, createdAtMs: this.now(), nextCheckAt: this.now() + checkDelay,
+          driverCode: target.code, ownerCode, registrationId, createdAtMs: this.now(), nextCheckAt: this.now() + checkDelay,
           status: 'VERIFYING', providerId: null, url: null,
         }
         return { result: null, writes: [
           change(read, path, order),
-          change(read, slot, { open: true, orderId: id, ownerUid }),
+          change(read, slot, { open: true, orderId: id, ownerUid, registrationId }),
         ] }
       },
     )
@@ -250,12 +255,13 @@ export class DeviceCheckoutService {
     const targetEntry = codePath(order.driverCode)
     const access = 'deviceDriverAccess/' + order.deviceId + '__' + order.driverUid
     const rootCredential = 'deviceCredentials/' + order.deviceId + '__' + order.ownerUid
+    const hardwareKey = hardwareKeyPath(order.deviceId)
     const driverCredential = 'deviceCredentials/' + order.deviceId + '__' + order.driverUid
     const receipt = ownership + '/sandboxPayments/' + order.id
     const success = status === 'SUCCEEDED'
     const verified = success && await this.verifiedAccounts([order.ownerUid, order.driverUid])
     const paths = success ? [checkout, slot, ownership, ownerProfile, targetProfile, ownerEntry, targetEntry,
-      access, rootCredential, driverCredential, receipt] : [checkout, slot]
+      access, rootCredential, hardwareKey, driverCredential, receipt] : [checkout, slot]
     return this.store.transaction(paths, async (read) => {
       const doc = read.get(checkout)
       if (!doc) throw new Error('CHECKOUT_STORAGE_UNAVAILABLE')
@@ -274,7 +280,8 @@ export class DeviceCheckoutService {
         const ownerCode = read.get(ownerEntry)?.data
         const oldAccess = read.get(access)?.data
         const root = read.get(rootCredential)?.data
-        const eligible = verified && currentSlot && owner?.ownerUserId === order.ownerUid &&
+        const eligible = verified && currentSlot && owner?.ownerUserId === order.ownerUid && !owner.retirementId &&
+          (owner.registrationId ?? '') === (order.registrationId ?? '') &&
           accountActive(read.get(ownerProfile)) && accountActive(read.get(targetProfile)) &&
           read.get(ownerProfile)?.data.connectionCode === order.ownerCode && read.get(targetProfile)?.data.connectionCode === order.driverCode &&
           ownerCode?.ownerUserId === order.ownerUid && ownerCode.active === true &&
@@ -285,7 +292,11 @@ export class DeviceCheckoutService {
             throw new Error('OWNER_CREDENTIAL_UNAVAILABLE')
           }
           const serial = Number(oldAccess?.revision ?? 0) + 1
-          const credential = await delegateCheckoutCredential(root.secret, order.deviceId, order.driverUid, serial, order.id)
+          const scoped = owner.onlineManaged === true
+          const signingKey = scoped ? String(read.get(hardwareKey)?.data.secret ?? '') : root.secret
+          const registrationId = String(owner.registrationId ?? '')
+          const account = scoped ? order.driverUid + '/' + registrationId : order.driverUid
+          const credential = await delegateCheckoutCredential(signingKey, order.deviceId, account, serial, order.id)
           writes.push(change(read, access, {
             deviceId: order.deviceId, ownerUserId: order.ownerUid, driverUserId: order.driverUid,
             ownerDisplayName: String(ownerCode.displayName ?? ''), driverDisplayName: String(driverCode.displayName ?? order.driverName),
@@ -295,6 +306,7 @@ export class DeviceCheckoutService {
           }), change(read, driverCredential, {
             ...credential, deviceId: order.deviceId, ownerUserId: order.ownerUid, driverUserId: order.driverUid,
             kind: 'DRIVER', serial, createdAt: 'SERVER_TIMESTAMP',
+            ...(scoped ? { scopedAccount: true, registrationId } : {}),
           }))
         } else {
           result.status = 'NEEDS_ATTENTION'

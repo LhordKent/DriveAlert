@@ -526,10 +526,16 @@ fun DriveAlertApp(
             }
             composable(PostAuthRoutes.DRIVER_DEVICE_CONNECTION) {
                 DeviceConnectionScreen(
-                    onBack = navController::popBackStack,
+                    onBack = {
+                        provisioningViewModel?.exitRetirement()
+                        navController.popBackStack()
+                    },
                     provisioningViewModel = provisioningViewModel,
                     vision = visionState,
-                    onManageDeviceAccess = { navController.navigate(PostAuthRoutes.DRIVER_SUBSCRIPTIONS) { launchSingleTop = true } },
+                    onManageDeviceAccess = {
+                        provisioningViewModel?.exitRetirement()
+                        navController.navigate(PostAuthRoutes.DRIVER_SUBSCRIPTIONS) { launchSingleTop = true }
+                    },
                     onDisconnect = onDisconnectDevice,
                     onRetryConnection = onRetryDeviceConnection,
                     onReturnToBleSetup = onReturnToBleSetup,
@@ -547,7 +553,22 @@ fun DriveAlertApp(
             composable(PostAuthRoutes.DRIVER_SUBSCRIPTIONS) {
                 com.lhordkent.drivealert.ui.postauth.ScrollableScreen("Additional Drivers", navController::popBackStack) {
                     deviceDriversViewModel?.let {
-                        com.lhordkent.drivealert.ui.postauth.DeviceDriversPanel(it, sessionState.user?.uid)
+                        com.lhordkent.drivealert.ui.postauth.DeviceDriversPanel(
+                            it, sessionState.user?.uid,
+                            onResumeRetirement = { request ->
+                                provisioningViewModel?.beginRetirement(request)
+                                navController.navigate(PostAuthRoutes.DRIVER_DEVICE_CONNECTION) { launchSingleTop = true }
+                            },
+                            onRetire = { request ->
+                                if (request.onlineManaged) {
+                                    onOpenBleSetup()
+                                    it.retireOnline(request)
+                                } else {
+                                    provisioningViewModel?.beginRetirement(request)
+                                    navController.navigate(PostAuthRoutes.DRIVER_DEVICE_CONNECTION) { launchSingleTop = true }
+                                }
+                            },
+                        )
                     }
                 }
             }
