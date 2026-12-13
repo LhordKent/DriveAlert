@@ -357,7 +357,7 @@ class PostAuthFlowTest {
         composeRule.onNodeWithText("Manage device access").assertIsDisplayed()
         captureNavigationScreen("device-access-shortcut")
         composeRule.onNodeWithText("Manage device access").performClick()
-        composeRule.onNodeWithText("Additional Drivers").assertIsDisplayed()
+        composeRule.onNodeWithText("Driver Management").assertIsDisplayed()
         composeRule.onNodeWithContentDescription("Back").performClick()
         composeRule.onNodeWithText("Device Connection").assertIsDisplayed()
         composeRule.onNodeWithText("Manage device access").performClick()

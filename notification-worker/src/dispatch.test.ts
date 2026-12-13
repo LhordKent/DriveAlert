@@ -45,9 +45,46 @@ beforeEach(() => {
   db.exec('PRAGMA foreign_keys = ON')
   db.exec(readFileSync(new URL('../migrations/0001_initial.sql', import.meta.url), 'utf8'))
   db.exec(readFileSync(new URL('../migrations/0004_notification_delivery_leases.sql', import.meta.url), 'utf8'))
+  db.exec(readFileSync(new URL('../migrations/0005_trusted_contact_request_push.sql', import.meta.url), 'utf8'))
   env = { DB: d1(db), FIREBASE_PROJECT_ID: 'test', FIREBASE_CLIENT_EMAIL: '', FIREBASE_PRIVATE_KEY: '' }
   sendFcm.mockReset()
   lookupConnections.mockResolvedValue([{ trustedUid: 'contact', driverName: 'Driver', approvedAtMs: 0 }])
+})
+
+it('registers an approved-origin browser for Stage 3 delivery and removes only the owner’s registration', async () => {
+  const origin = 'https://drivealert.web.app'
+  const browserRequest = (method: string, path: string, options?: RequestInit) => worker.fetch(new Request('https://worker.test' + path, {
+    method,
+    ...options,
+    headers: { origin, ...options?.headers },
+  }), env)
+  const preflight = await browserRequest('OPTIONS', '/v1/devices')
+  expect(preflight.status).toBe(204)
+  expect(preflight.headers.get('access-control-allow-origin')).toBe(origin)
+  expect(preflight.headers.get('access-control-allow-methods')).toBe('PUT')
+  const rejected = await browserRequest('OPTIONS', '/v1/devices', { headers: { origin: 'https://other.example' } })
+  expect(rejected.status).toBe(403)
+  expect(rejected.headers.get('access-control-allow-origin')).toBeNull()
+
+  const registered = await browserRequest('PUT', '/v1/devices', {
+    headers: { authorization: 'Bearer contact', 'content-type': 'application/json' },
+    body: JSON.stringify({ installationId: 'web:1', fcmToken: 'browser-token', supportsRequestPush: true }),
+  })
+  expect(registered.status).toBe(200)
+  expect(registered.headers.get('access-control-allow-origin')).toBe(origin)
+  expect(db.prepare("SELECT request_push_since FROM installations WHERE installation_id = 'web:1'").get())
+    .toEqual({ request_push_since: expect.any(Number) })
+  const deletePath = '/v1/devices/web%3A1'
+  const deletePreflight = await browserRequest('OPTIONS', deletePath)
+  expect(deletePreflight.headers.get('access-control-allow-methods')).toBe('DELETE')
+  await browserRequest('DELETE', deletePath, { headers: { authorization: 'Bearer other' } })
+  sendFcm.mockResolvedValue('SENT')
+  expect((await dispatch()).status).toBe(200)
+  expect(sendFcm).toHaveBeenCalledWith(env, 'browser-token', 'driver', 'contact', expect.anything(), expect.any(String))
+
+  await browserRequest('DELETE', deletePath, { headers: { authorization: 'Bearer contact' } })
+  expect((await dispatch('after-disable')).status).toBe(200)
+  expect(sendFcm).toHaveBeenCalledTimes(1)
 })
 
 describe('stage 3 delivery retries', () => {

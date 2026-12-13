@@ -10,6 +10,7 @@ import {
   updateProfile,
   type User,
 } from 'firebase/auth'
+import { disableBrowserPush } from '../lib/browserPush'
 import { auth } from '../firebase/client'
 import { profileRepository, type RegistrationDraft } from './profileRepository'
 import { requiredPhoneNumberSchema } from '../lib/phoneNumber'
@@ -128,6 +129,8 @@ export const authRepository = {
     await sendPasswordResetEmail(auth, email.trim().toLowerCase())
   },
   async logout() {
+    const user = auth.currentUser
+    if (user) await disableBrowserPush(user).catch(() => {})
     await signOut(auth)
   },
 }

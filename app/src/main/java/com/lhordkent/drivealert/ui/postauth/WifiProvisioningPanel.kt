@@ -12,7 +12,6 @@ import android.location.LocationManager
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.layout.Arrangement
@@ -39,7 +38,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.focus.FocusDirection
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -106,6 +104,7 @@ fun WifiProvisioningPanel(
         BlePermissionPolicy.requiresLocationServices() &&
             !LocationManagerCompat.isLocationEnabled(locationManager)
     val displayedStatus = when {
+        state.stage == ProvisioningStage.DEVICE_FOUND && state.devices.all { it.previouslyKnown } -> "SAVED"
         state.stage != ProvisioningStage.PROVISIONED -> state.stage.name.replace('_', ' ')
         connectionVerified -> "CONNECTED"
         streamState == StreamConnectionState.UNAVAILABLE -> "CHECK DEVICE"
@@ -230,23 +229,21 @@ fun WifiProvisioningPanel(
             ProvisioningStage.SCANNING -> Text("Keep the DriveAlert Device powered and in provisioning mode.", color = TextMuted)
             ProvisioningStage.DEVICE_FOUND -> {
                 state.devices.forEach { device ->
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable(enabled = !authorization.checking, role = Role.Button) { provisioningViewModel.selectDevice(device.id) }
-                            .padding(vertical = 12.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Text(device.name, color = TextPrimary)
-                        Text(if (device.previouslyKnown) "Saved device" else "${device.rssi} dBm", color = TextMuted)
-                    }
+                    PrimaryButton(
+                        text = "Connect to ${device.name}",
+                        onClick = { provisioningViewModel.selectDevice(device.id) },
+                        enabled = !authorization.checking,
+                    )
+                    Spacer(Modifier.height(8.dp))
                 }
                 if (authorization.checking) Text("Verifying device access…", color = TextSecondary)
                 authorization.message?.let { Text(it, color = DriveRed, modifier = Modifier.padding(top = 12.dp)) }
-                Text("Saved devices may be offline or outside Bluetooth setup mode. Scan again to check availability.",
-                    style = MaterialTheme.typography.bodySmall, color = TextMuted)
+                if (state.devices.any { it.previouslyKnown } && !authorization.checking && authorization.message == null) {
+                    Text("Bluetooth remembers this camera. Tap Connect to check your access.",
+                        style = MaterialTheme.typography.bodySmall, color = TextMuted)
+                }
                 Spacer(Modifier.height(12.dp))
-                SecondaryButton("Scan again", ::scanWithPermission)
+                SecondaryButton("Scan again", ::scanWithPermission, enabled = !authorization.checking)
             }
             ProvisioningStage.CONNECTED_BLE -> {
                 if (retirementRequest != null || retirementReceipt) {

@@ -47,7 +47,7 @@ export function contentFor(driverName: string, records: StageRecord[]): Notifica
 }
 
 export async function sendFcm(
-  env: Env, token: string, driverUid: string, recipientUid: string, content: NotificationContent, deliveryId: string,
+  env: Env, token: string, driverUid: string | null, recipientUid: string, content: NotificationContent, deliveryId: string,
 ): Promise<'SENT' | 'INVALID' | 'RETRY'> {
   const signal = AbortSignal.timeout(FCM_TIMEOUT_MS)
   const accessToken = await serviceAccessToken(env, signal)
@@ -58,14 +58,14 @@ export async function sendFcm(
     body: JSON.stringify({ message: {
       token,
       data: {
-        driverUid,
+        ...(driverUid === null ? { kind: 'TRUSTED_CONTACT_REQUEST' } : { driverUid }),
         recipientUid,
         deliveryId,
         title: content.title,
         body: content.body,
         audible: String(content.audible),
       },
-      android: { priority: content.priority },
+      ...(driverUid === null ? { webpush: { headers: { TTL: '900' } } } : { android: { priority: content.priority } }),
     } }),
   })
   if (response.ok) return 'SENT'

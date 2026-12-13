@@ -551,7 +551,7 @@ fun DriveAlertApp(
                 )
             }
             composable(PostAuthRoutes.DRIVER_SUBSCRIPTIONS) {
-                com.lhordkent.drivealert.ui.postauth.ScrollableScreen("Additional Drivers", navController::popBackStack) {
+                com.lhordkent.drivealert.ui.postauth.ScrollableScreen("Driver Management", navController::popBackStack) {
                     deviceDriversViewModel?.let {
                         com.lhordkent.drivealert.ui.postauth.DeviceDriversPanel(
                             it, sessionState.user?.uid,

@@ -23,6 +23,15 @@ data class DeviceSetupAuthorization(val deviceId: String? = null, val name: Stri
     val checking: Boolean = false, val claimable: Boolean = false, val message: String? = null, val notice: String? = null,
     val releasedOnline: Boolean = false)
 
+internal fun retirementFeedback(name: String, released: Boolean, requested: Boolean): DeviceSetupAuthorization {
+    if (!requested) {
+        return DeviceSetupAuthorization(message = com.lhordkent.drivealert.device.FORMER_PRIMARY_MESSAGE)
+    }
+    val nextStep = if (released) "Another driver can now register the camera."
+        else "The new primary driver can finish Bluetooth setup."
+    return DeviceSetupAuthorization(notice = "You retired as primary driver of $name. You no longer have access. $nextStep")
+}
+
 class WifiProvisioningViewModel(application: Application) : AndroidViewModel(application) {
     private val mutableState = MutableStateFlow(ProvisioningState())
     val state: StateFlow<ProvisioningState> = mutableState.asStateFlow()
@@ -81,7 +90,11 @@ class WifiProvisioningViewModel(application: Application) : AndroidViewModel(app
         mutableState.value = ProvisioningState()
     }
 
-    fun startScan() = client.startScan(recoveryStore.load(driverUserId))
+    fun startScan() {
+        if (mutableAuthorization.value.checking) return
+        mutableAuthorization.value = DeviceSetupAuthorization()
+        client.startScan(recoveryStore.load(driverUserId))
+    }
 
     fun beginRetirement(request: RetirementRequest) {
         retry()
@@ -228,9 +241,7 @@ class WifiProvisioningViewModel(application: Application) : AndroidViewModel(app
                         access.forgetOwnership(uid, id)
                         mutableRetirementRequest.value = null
                         retry()
-                        mutableAuthorization.value = DeviceSetupAuthorization(notice =
-                            if (result.released) "You retired as primary driver of $name. Another driver can now register the camera."
-                            else "You retired as primary driver of $name. You no longer have access to this camera. The new primary driver can finish Bluetooth setup.")
+                        mutableAuthorization.value = retirementFeedback(name, result.released, request != null)
                     }
                     result.released -> {
                         access.forgetOwnership(uid, id)
@@ -266,7 +277,7 @@ class WifiProvisioningViewModel(application: Application) : AndroidViewModel(app
             val permitted = access.allowedForConnection(uid, canonical)
             if (expected != generation) return@launch
             if (permitted) command()
-            else dispatch(ProvisioningEvent.Failed("Camera access could not be verified. Connect to the internet and check Additional Drivers."))
+            else dispatch(ProvisioningEvent.Failed("Camera access could not be verified. Connect to the internet and check Driver Management."))
         }
     }
 

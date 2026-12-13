@@ -20,6 +20,8 @@ The Worker verifies Firebase ID tokens, re-reads records and relationships from 
 
 Apply D1 migration `0004_notification_delivery_leases.sql` before releasing the updated Worker. Push attempts use an expiring claim and reuse the same delivery ID when FCM gives no confirmed result. Updated Android clients use that ID to suppress a replay. Older clients keep receiving alerts and can still repeat one after an uncertain provider response. Delayed summaries show Manila time.
 
+Apply D1 migration `0005_trusted_contact_request_push.sql` before deploying request push support. The existing two-minute schedule checks recently created Trusted Contact requests that are still pending. Delivery goes to the recipient's browser installations that were enrolled for request push before the request was sent. The Worker retries transient failures within the 15-minute lookback and keeps one delivery record per request, send time, and installation. An existing browser enrollment picks up request support when the contact next opens the updated portal.
+
 ## Invitation email lookup setup
 
 1. Use a separate Google Cloud service account with the `firebaseauth.users.get` permission on the Firebase project. Configure `FIREBASE_LOOKUP_CLIENT_EMAIL` and `FIREBASE_LOOKUP_PRIVATE_KEY` as Worker secrets.

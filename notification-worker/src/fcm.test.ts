@@ -13,6 +13,25 @@ const transition: StageRecord = {
 }
 
 describe('notification policy', () => {
+  it('gives request pushes a browser-only type and expiry', async () => {
+    const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(new Response(null, { status: 200 }))
+    vi.stubGlobal('fetch', fetch)
+    try {
+      const env = { FIREBASE_PROJECT_ID: 'test' } as Env
+      await sendFcm(env, 'web-token', null, 'contact', contentFor('Alex', [transition]), 'request-1')
+      const { message } = JSON.parse(String(fetch.mock.calls[0][1]?.body))
+      expect(message).toMatchObject({
+        token: 'web-token',
+        data: { kind: 'TRUSTED_CONTACT_REQUEST', recipientUid: 'contact', deliveryId: 'request-1' },
+        webpush: { headers: { TTL: '900' } },
+      })
+      expect(message.data).not.toHaveProperty('driverUid')
+      expect(message).not.toHaveProperty('android')
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
   it('makes a fresh transition audible and high priority', () => {
     expect(contentFor('Alex', [transition])).toMatchObject({ audible: true, priority: 'HIGH' })
   })

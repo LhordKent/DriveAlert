@@ -108,7 +108,7 @@ fun SettingsScreen(
         }
     }
     if (isDriver) SettingsRow("Setup & Device", onSetupDevice, supportingText = "Connection, camera alignment, and notification readiness")
-    if (isDriver) SettingsRow("Additional Drivers", onSubscriptions, supportingText = "Manage drivers and shared device access")
+    if (isDriver) SettingsRow("Driver Management", onSubscriptions, supportingText = "Manage primary and additional drivers, ownership, and device access.")
     if (isDriver && onMonitoringActivity != null) {
         SettingsRow("Monitoring Activity", onMonitoringActivity, supportingText = "Current monitoring status and detected signs")
     }

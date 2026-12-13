@@ -4,41 +4,30 @@ import com.lhordkent.drivealert.postauth.VisibleSign
 
 /** Reminders are delivery requests, never new detection events. Updated only from valid observations. */
 internal class PersistentWarningRepeater {
-    private val nextReminderAtMs = mutableMapOf<VisibleSign, Long>()
+    // One speaker and one cadence, including when overlapping signs change.
+    private var nextReminderAtMs: Long? = null
 
-    fun reset() = nextReminderAtMs.clear()
+    fun reset() { nextReminderAtMs = null }
 
     fun update(nowMs: Long, confirmedSigns: Set<VisibleSign>): Set<VisibleSign> {
-        nextReminderAtMs.keys.retainAll(confirmedSigns)
-        return confirmedSigns.filterTo(linkedSetOf()) { sign ->
-            val interval = intervalMs(sign)
-            val due = nextReminderAtMs.getOrPut(sign) { nowMs + interval }
-            if (nowMs < due) false else {
-                // Skip missed slots instead of replaying a backlog after a delayed frame.
-                // Space from the actual request, not an old slot: late frames must
-                // not put the next request inside the speaker's playback guard.
-                nextReminderAtMs[sign] = nowMs + interval
-                true
-            }
+        if (confirmedSigns.isEmpty()) {
+            reset()
+            return emptySet()
         }
+        val due = nextReminderAtMs
+        if (due != null && nowMs < due) return emptySet()
+        warningActivated(nowMs)
+        return if (due == null) emptySet() else confirmedSigns
     }
 
-    /** An initial/stage-change warning also satisfies any nearby reminder. */
     fun warningActivated(nowMs: Long) {
-        nextReminderAtMs.keys.toList().forEach { nextReminderAtMs[it] = nowMs + intervalMs(it) }
+        nextReminderAtMs = nowMs + ALARM_INTERVAL_MS
     }
 
-    /** The camera starts playback after accepting HTTP, not at detection time. */
     fun speakerAccepted(nowMs: Long, minimumDelayMs: Long) {
         require(minimumDelayMs >= 0L)
-        nextReminderAtMs.keys.toList().forEach { sign ->
-            nextReminderAtMs[sign] = maxOf(nextReminderAtMs.getValue(sign),
-                nowMs + maxOf(intervalMs(sign), minimumDelayMs))
-        }
-    }
-
-    private fun intervalMs(sign: VisibleSign): Long = when (sign) {
-        VisibleSign.PROLONGED_EYE_CLOSURE -> 2_000L
-        VisibleSign.YAWNING, VisibleSign.HEAD_NODDING -> 3_000L
+        nextReminderAtMs = nextReminderAtMs?.let { maxOf(it, nowMs + minimumDelayMs) }
     }
 }
+
+internal const val ALARM_INTERVAL_MS = 2_300L

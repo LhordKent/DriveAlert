@@ -69,6 +69,7 @@ import com.lhordkent.drivealert.monitoring.DriveAlertMonitoringService
 import com.lhordkent.drivealert.monitoring.MonitoringRecoveryStore
 import com.lhordkent.drivealert.monitoring.activateSafely
 import com.lhordkent.drivealert.monitoring.warningOutputCommand
+import com.lhordkent.drivealert.monitoring.recoveryAdvisory
 import com.lhordkent.drivealert.monitoring.toVisibleSign
 import com.lhordkent.drivealert.postauth.VisibleSign
 import com.lhordkent.drivealert.notification.DriverWarningNotificationCoordinator
@@ -234,7 +235,7 @@ class DriverVisionRuntime @JvmOverloads constructor(
                     lightingTracker.reset()
                     regionalLightingTracker?.reset()
                     engine.driverTrackReacquired()
-                    monitoringController.accept(emptyList(), emptySet())
+                    monitoringController.interruptObservations()
                     if (mutableState.value.calibrationInProgress) {
                         val progress = engine.calibrationProgress()
                         mutableState.update { it.copy(calibrationProgress = progress, errorMessage = "Face lost. Finished steps are saved; this step will restart.") }
@@ -972,9 +973,11 @@ class DriverVisionRuntime @JvmOverloads constructor(
             )
         }
         if (stepCompleted) playCalibrationCompletionPing(result.calibration)
-        if (!mutableState.value.driverTracking.locked || !mutableState.value.alignmentConfirmed || !lighting.allowsAssessment(elapsedClock())) {
+        val usable = result.faceDetected && mutableState.value.driverTracking.locked &&
+            mutableState.value.alignmentConfirmed && lighting.allowsAssessment(elapsedClock())
+        if (!usable) {
             repeatWarningJob?.cancel()
-            monitoringController.accept(emptyList(), emptySet())
+            monitoringController.interruptObservations()
         }
         if (repeatWarningSigns.none { it in result.currentlyConfirmedSigns() }) repeatWarningJob?.cancel()
         val calibration = result.activeCalibration ?: return
@@ -989,8 +992,21 @@ class DriverVisionRuntime @JvmOverloads constructor(
                 if (BuildConfig.DEBUG) Log.d("DriveAlertSigns", "confirmed=${sign.type} value=${sign.measuredValue} threshold=${sign.threshold} duration=${sign.qualifyingDurationMs}ms")
                 monitoringLogWriter?.sign(userId, sessionId, toEpochMillis(sign.timestampMs), sign)
             }
-            val effects = monitoringController.accept(result.events, result.currentlyConfirmedSigns())
+            val effects = if (usable) monitoringController.accept(result.events, result.currentlyConfirmedSigns())
+                else emptyList()
             handleMonitoringEffects(effects, userId, sessionId)
+            if (usable && sessionId == monitoringController.state.sessionId &&
+                mutableState.value.streamState == StreamConnectionState.CONNECTED &&
+                result.timestampMs >= observationCutoffMs &&
+                elapsedClock() - result.timestampMs in 0L..DriverFaceSelector.MAX_FRAME_GAP_MS &&
+                outputRequestsInFlight == 0 && repeatWarningJob?.isActive != true &&
+                stage3PlaybackGuard.remainingMs(activeDevice?.deviceId, elapsedClock()) == 0L &&
+                result.currentlyConfirmedSigns().isEmpty() &&
+                monitoringController.claimAdvisory(result.normalSigns())
+            ) {
+                val delivery = activateLoggedWarning(userId, sessionId, recoveryAdvisory(monitoringSound, monitoringVolume))
+                if (sessionId == monitoringController.state.sessionId) monitoringController.setWarningDelivery(delivery)
+            }
             persistHighestStage(userId, sessionId)
             publishMonitoringState()
             // Speaker delivery can suspend; account for this frame's evidence first.
@@ -1228,7 +1244,10 @@ class DriverVisionRuntime @JvmOverloads constructor(
         command: com.lhordkent.drivealert.monitoring.WarningOutputCommand,
     ): WarningDeliveryStatus {
         val cameraId = activeDevice?.deviceId
-        if (stage3PlaybackGuard.remainingMs(cameraId, elapsedClock()) > 0L) {
+        val protectedMs = stage3PlaybackGuard.remainingMs(cameraId, elapsedClock())
+        if (protectedMs > 0L) {
+            // Schedule the next eligible repeat from the existing recording's end.
+            monitoringController.speakerAccepted(sessionId, protectedMs)
             // The accepted warning already covers this event. Do not record a
             // fictitious new HTTP request or restart the physical audio.
             if (BuildConfig.DEBUG) Log.d("DriveAlertSpeaker", "warning stage=${command.stage} coalesced=stage3_playing")
@@ -1294,7 +1313,7 @@ class DriverVisionRuntime @JvmOverloads constructor(
         resetLighting()
         // An unobserved interval cannot keep a previous drowsiness episode active.
         // Confirmed events and warning history remain in the current session.
-        monitoringController.accept(emptyList(), emptySet())
+        monitoringController.interruptObservations()
         visibilityAlertController.interrupt()
         visibilityNotificationCoordinator.clear()
         mutableState.update {
@@ -1313,7 +1332,7 @@ class DriverVisionRuntime @JvmOverloads constructor(
         lightingTracker.update(elapsedClock(), null)
         regionalLightingTracker?.reset()
         calibrationLightingGrace.reset()
-        monitoringController.accept(emptyList(), emptySet())
+        monitoringController.interruptObservations()
         visibilityAlertController.interrupt()
         visibilityNotificationCoordinator.clear()
         val calibrationProgress = engine.calibrationProgress()
@@ -1496,6 +1515,12 @@ class DriverVisionViewModel(application: Application) : AndroidViewModel(applica
 
     fun continueWithDegradedMonitoring() = runtime.continueWithDegradedMonitoring()
     fun dismissVisibilityAcknowledgement() = runtime.dismissVisibilityAcknowledgement()
+}
+
+private fun MonitoringDetectionResult.normalSigns() = buildSet {
+    if (eye.state == TemporalState.NORMAL) add(VisibleSign.PROLONGED_EYE_CLOSURE)
+    if (yawn.state == TemporalState.NORMAL) add(VisibleSign.YAWNING)
+    if (head.state == TemporalState.NORMAL) add(VisibleSign.HEAD_NODDING)
 }
 
 private fun MonitoringDetectionResult.currentlyConfirmedSigns() = buildSet {

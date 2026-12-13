@@ -286,15 +286,18 @@ fun deviceAccessError(error: Throwable): String = when (error) {
     else -> error.message ?: "Device access could not be updated. Try again."
 }
 
+internal const val FORMER_PRIMARY_MESSAGE =
+    "You retired from this camera. Ask its next primary driver to add you under Driver Management."
+
 fun deviceRetirementError(error: Throwable): String = when (error) {
     is DeviceRetirementException -> when (error.status) {
         "PRIMARY_DRIVER_REQUIRED" -> "Only the current primary driver can retire this device."
-        "SUCCESSOR_REQUIRED" -> "An additional driver now has access. Refresh Additional Drivers and choose a successor."
-        "SUCCESSOR_UNAVAILABLE" -> "That driver is no longer eligible. Refresh Additional Drivers and choose again."
-        "RETIREMENT_CHANGED" -> "The device's retirement changed. Refresh Additional Drivers or reconnect to the camera."
+        "SUCCESSOR_REQUIRED" -> "An additional driver now has access. Refresh Driver Management and choose a successor."
+        "SUCCESSOR_UNAVAILABLE" -> "That driver is no longer eligible. Refresh Driver Management and choose again."
+        "RETIREMENT_CHANGED" -> "The device's retirement changed. Refresh Driver Management or reconnect to the camera."
         "DEVICE_ALREADY_ASSIGNED" -> "Another driver has already registered this device. Reconnect to check access."
         "DEVICE_NOT_AVAILABLE" -> "This camera is unavailable for registration. Scan again to refresh its status."
-        "FORMER_PRIMARY_DRIVER" -> "You retired from this camera. Ask its next primary driver to add you under Additional Drivers."
+        "FORMER_PRIMARY_DRIVER" -> FORMER_PRIMARY_MESSAGE
         "DRIVER_REQUIRED" -> "Sign in with an active, verified Driver account to register the device."
         "DEVICE_ACCESS_LIMIT" -> "There are too many active device grants to retire this device in one operation."
         "AUTH_REQUIRED" -> "Sign in again to continue."

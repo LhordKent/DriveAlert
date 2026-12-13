@@ -9,6 +9,18 @@ import org.junit.Test
 
 class ProvisioningStateTest {
     @Test
+    fun `a retired driver reconnecting gets an access denial instead of another success notice`() {
+        for (released in listOf(true, false)) {
+            val retry = retirementFeedback("DriveAlert-E9D4", released, requested = false)
+            assertEquals("You retired from this camera. Ask its next primary driver to add you under Driver Management.", retry.message)
+            assertEquals(null, retry.notice)
+            assertFalse(retry.claimable)
+            val completion = retirementFeedback("DriveAlert-E9D4", released, requested = true)
+            assertTrue(completion.notice.orEmpty().contains(if (released) "Another driver" else "new primary driver"))
+        }
+    }
+
+    @Test
     fun `remembered device can reconnect without a fresh advertisement and still waits for Wi-Fi consent`() {
         val remembered = ProvisioningDevice("device-1", "DriveAlert-A1B2", 0, previouslyKnown = true)
         var state = ProvisioningReducer.reduce(ProvisioningState(), ProvisioningEvent.ScanStarted)

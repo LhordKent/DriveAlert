@@ -1,0 +1,13 @@
+{
+  "id": "/",
+  "name": "DriveAlert Trusted Contact",
+  "short_name": "DriveAlert",
+  "start_url": "/dashboard",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#121011",
+  "theme_color": "#121011",
+  "icons": [
+    { "src": "/drivealert-logo.png", "sizes": "1024x1024", "type": "image/png" }
+  ]
+}

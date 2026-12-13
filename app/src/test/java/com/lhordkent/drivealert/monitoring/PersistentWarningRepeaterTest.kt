@@ -15,15 +15,15 @@ class PersistentWarningRepeaterTest {
     private val controller = MonitoringSessionController({ now }, stages)
 
     @Test
-    fun `six second closure records once and repeats at four and six seconds`() {
+    fun `continuous closure records once and repeats every 2300 ms`() {
         controller.start("session")
         now = 2_000L
         val first = controller.accept(listOf(event(SignType.PROLONGED_EYE_CLOSURE)))
         assertEquals(1, first.filterIsInstance<MonitoringEffect.RecordAlert>().size)
         assertEquals(1, first.filterIsInstance<MonitoringEffect.ActivateWarning>().size)
-        now = 3_999L
+        now = 4_299L
         assertTrue(eyes().isEmpty())
-        for (time in listOf(4_000L, 6_000L)) {
+        for (time in listOf(4_300L, 6_600L)) {
             now = time
             assertEquals(listOf(MonitoringEffect.RepeatWarning(WarningStage.STAGE_1, eyeSigns)), eyes())
             assertEquals(1, controller.state.confirmedEventCount)
@@ -34,14 +34,14 @@ class PersistentWarningRepeaterTest {
     }
 
     @Test
-    fun `yawn and head reminders use three seconds and merge simultaneous requests`() {
+    fun `yawn and head reminders share one alarm interval and merge simultaneous requests`() {
         controller.start("session")
         now = 3_000L
         val signs = setOf(VisibleSign.YAWNING, VisibleSign.HEAD_NODDING)
         controller.accept(listOf(event(SignType.YAWNING), event(SignType.HEAD_NODDING)), signs)
-        now = 5_999L
+        now = 5_299L
         assertTrue(controller.accept(emptyList(), signs).isEmpty())
-        now = 6_000L
+        now = 5_300L
         assertEquals(listOf(MonitoringEffect.RepeatWarning(WarningStage.STAGE_1, signs)), controller.accept(emptyList(), signs))
         assertEquals(1, controller.state.confirmedEventCount)
     }
@@ -58,18 +58,19 @@ class PersistentWarningRepeaterTest {
         val next = controller.accept(listOf(event(SignType.PROLONGED_EYE_CLOSURE)))
         assertEquals(1, next.filterIsInstance<MonitoringEffect.RecordAlert>().size)
         assertEquals(2, controller.state.confirmedEventCount)
-        now = 8_000L
+        now = 8_300L
         assertEquals(WarningStage.STAGE_2, eyes().filterIsInstance<MonitoringEffect.RepeatWarning>().single().stage)
     }
 
     @Test
-    fun `channel loss clears only its reminder while another sign continues`() {
+    fun `overlapping signs share one repeat schedule`() {
         val repeater = PersistentWarningRepeater()
         val both = eyeSigns + VisibleSign.YAWNING
         repeater.update(0, both)
         repeater.update(1_000, setOf(VisibleSign.YAWNING))
-        assertEquals(setOf(VisibleSign.YAWNING), repeater.update(3_000, both))
-        assertEquals(eyeSigns, repeater.update(5_000, both))
+        assertEquals(both, repeater.update(3_000, both))
+        assertTrue(repeater.update(5_000, both).isEmpty())
+        assertEquals(eyeSigns, repeater.update(5_300, eyeSigns))
     }
 
     @Test
@@ -80,9 +81,9 @@ class PersistentWarningRepeaterTest {
         assertTrue(controller.tick().isEmpty())
         assertEquals(1, eyes().filterIsInstance<MonitoringEffect.RepeatWarning>().size)
         assertTrue(eyes().isEmpty())
-        now = 12_499L
+        now = 12_799L
         assertTrue(eyes().isEmpty())
-        now = 12_500L
+        now = 12_800L
         assertEquals(1, eyes().filterIsInstance<MonitoringEffect.RepeatWarning>().size)
     }
 
@@ -96,7 +97,7 @@ class PersistentWarningRepeaterTest {
             val effects = if (tickFirst) controller.tick() + eyes() else eyes() + controller.tick()
             assertEquals(listOf(MonitoringEffect.ActivateWarning(WarningStage.STAGE_2)), effects)
             assertEquals(1, controller.state.confirmedEventCount)
-            now = 62_000L
+            now = 62_300L
             assertEquals(listOf(MonitoringEffect.RepeatWarning(WarningStage.STAGE_2, eyeSigns)), eyes())
         }
     }
@@ -112,9 +113,9 @@ class PersistentWarningRepeaterTest {
         assertTrue(controller.tick().isEmpty())
         assertTrue(controller.accept(emptyList(), emptySet()).isEmpty())
         controller.accept(listOf(event(SignType.PROLONGED_EYE_CLOSURE)))
-        now = 5_999L
+        now = 6_299L
         assertTrue(eyes().isEmpty())
-        now = 6_000L
+        now = 6_300L
         assertEquals(1, eyes().filterIsInstance<MonitoringEffect.RepeatWarning>().size)
     }
 
@@ -168,73 +169,113 @@ class PersistentWarningRepeaterTest {
         controller.start("new")
         controller.accept(listOf(event(SignType.PROLONGED_EYE_CLOSURE)))
         controller.speakerAccepted("old", 10_300L)
-        now = 12_400L
+        now = 12_700L
         assertEquals(1, eyes().filterIsInstance<MonitoringEffect.RepeatWarning>().size)
     }
 
     @Test
-    fun `stage three finishes its first advisory then repeats the eye alarm on the shorter interval`() {
-        val first = reachStage3WithClosedEyes()
-        val sound = WarningSound.ALARM_CLOCK
-        val volume = PreferredVolume.HIGH
-        val guard = Stage3PlaybackGuard()
-        val advisory = first.filterIsInstance<MonitoringEffect.ActivateWarning>().single()
-            .stage.warningOutputCommand(sound, volume)
-        assertEquals(WarningStage.STAGE_3, advisory.cameraPlaybackStage)
-        assertEquals(REST_ADVISORY, advisory.spokenAdvisory)
-        now = 8_100L
-        guard.accepted("camera", advisory.cameraPlaybackStage, now)
-        controller.speakerAccepted("session", advisory.speakerRepeatDelayMs)
-
-        now = 18_399L
-        assertEquals(1L, guard.remainingMs("camera", now))
-        assertTrue(eyes().isEmpty())
-        now = 18_400L
-        val repeat = eyes().single() as MonitoringEffect.RepeatWarning
-        assertEquals(0L, guard.remainingMs("camera", now))
-        val alarm = repeat.warningOutputCommand(sound, volume)
-        assertEquals(WarningStage.STAGE_3, alarm.stage)
-        assertEquals(WarningStage.STAGE_1, alarm.cameraPlaybackStage)
-        assertNull(alarm.spokenAdvisory)
-        assertEquals(sound, alarm.sound)
-        assertEquals(volume, alarm.volume)
-        assertTrue(alarm.repeat)
-        now = 18_500L
-        guard.accepted("camera", alarm.cameraPlaybackStage, now)
-        controller.speakerAccepted("session", alarm.speakerRepeatDelayMs)
-        assertEquals(0L, guard.remainingMs("camera", now))
-
-        now = 20_799L
-        assertTrue(eyes().isEmpty())
-        now = 20_800L
-        assertEquals(listOf(repeat), eyes())
-        assertEquals(3, controller.state.confirmedEventCount)
-        assertEquals(WarningStage.STAGE_3, controller.state.currentStage)
-        now = 23_200L
-        assertTrue(controller.accept(emptyList(), emptySet()).isEmpty())
+    fun `each sign gets alarms at every stage and one combined track after stage three recovery`() {
+        for (type in SignType.values()) {
+            now = 0
+            controller.start("session")
+            val signs = setOf(type.toVisibleSign())
+            for (stage in WarningStage.values() + WarningStage.STAGE_3) {
+                now += 11_000
+                val activation = controller.accept(listOf(event(type))).filterIsInstance<MonitoringEffect.ActivateWarning>().single()
+                assertEquals(stage, activation.stage)
+                val alarm = activation.stage.warningOutputCommand(WarningSound.ALARM_CLOCK, PreferredVolume.HIGH)
+                assertNull(alarm.spokenAdvisory)
+                assertNotEquals(WarningStage.STAGE_3, alarm.cameraPlaybackStage)
+                now += 2_300
+                val repeat = controller.accept(emptyList(), signs).single() as MonitoringEffect.RepeatWarning
+                assertEquals(alarm.copy(repeat = true), repeat.warningOutputCommand(alarm.sound, alarm.volume))
+                controller.speakerAccepted("session", alarm.speakerRepeatDelayMs)
+                assertFalse(controller.claimAdvisory(signs))
+                controller.accept(emptyList(), emptySet())
+                now += 2_299
+                assertFalse(controller.claimAdvisory(signs))
+                now++
+                assertFalse(controller.claimAdvisory(emptySet()))
+                assertEquals(stage == WarningStage.STAGE_3, controller.claimAdvisory(signs))
+                assertFalse(controller.claimAdvisory(signs))
+            }
+            assertEquals(4, controller.state.confirmedEventCount)
+        }
     }
 
     @Test
-    fun `stage three suppresses a yawn repeat until the eyes reopen`() {
+    fun `overlapping signs must all recover with usable evidence`() {
         reachStage3WithClosedEyes()
         val yawning = setOf(VisibleSign.YAWNING)
         val both = eyeSigns + yawning
-        now = 8_500L
+        now += 500
         controller.accept(listOf(event(SignType.YAWNING)), both)
-        now = 10_000L
-        assertEquals(listOf(MonitoringEffect.RepeatWarning(WarningStage.STAGE_3, eyeSigns)),
-            controller.accept(emptyList(), both))
-        now = 11_500L
-        assertTrue(controller.accept(emptyList(), both).isEmpty())
-        now = 12_000L
-        assertEquals(listOf(MonitoringEffect.RepeatWarning(WarningStage.STAGE_3, eyeSigns)),
-            controller.accept(emptyList(), both))
-        now = 15_500L
-        val repeat = controller.accept(emptyList(), yawning).single() as MonitoringEffect.RepeatWarning
-        assertEquals(yawning, repeat.signs)
-        val advisory = repeat.warningOutputCommand(WarningSound.DIGITAL_BEEP, PreferredVolume.MEDIUM)
-        assertEquals(WarningStage.STAGE_3, advisory.cameraPlaybackStage)
-        assertEquals(REST_ADVISORY, advisory.spokenAdvisory)
+        now += 1_800
+        assertEquals(listOf(MonitoringEffect.RepeatWarning(WarningStage.STAGE_3, yawning)),
+            controller.accept(emptyList(), yawning))
+        assertFalse(controller.claimAdvisory(eyeSigns))
+        controller.accept(emptyList(), emptySet())
+        assertFalse(controller.claimAdvisory(yawning))
+        assertTrue(controller.claimAdvisory(both))
+        assertEquals(3, controller.state.confirmedEventCount)
+    }
+
+    @Test
+    fun `camera loss and session restart discard speech`() {
+        reachStage3WithClosedEyes()
+        controller.interruptObservations()
+        assertFalse(controller.claimAdvisory(eyeSigns))
+        reachStage3WithClosedEyes()
+        controller.stop()
+        controller.start("new")
+        assertFalse(controller.claimAdvisory(eyeSigns))
+    }
+
+    @Test
+    fun `timer escalation with ongoing sign arms recovery speech`() {
+        controller.start("session")
+        controller.accept(listOf(event(SignType.PROLONGED_EYE_CLOSURE)))
+        now = 120_000
+        controller.tick()
+        controller.accept(emptyList(), emptySet())
+        assertTrue(controller.claimAdvisory(eyeSigns))
+        assertEquals(1, controller.state.confirmedEventCount)
+    }
+
+    @Test
+    fun `persistent new sign resumes when the existing camera recording ends`() {
+        reachStage3WithClosedEyes()
+        controller.accept(emptyList(), emptySet())
+        assertTrue(controller.claimAdvisory(eyeSigns))
+        val guard = Stage3PlaybackGuard()
+        val mixed = recoveryAdvisory(WarningSound.ALARM_CLOCK, PreferredVolume.HIGH)
+        guard.accepted("camera", mixed.cameraPlaybackStage, now)
+        controller.speakerAccepted("session", mixed.speakerRepeatDelayMs)
+        now += 3_000
+        controller.accept(listOf(event(SignType.YAWNING)))
+        controller.speakerAccepted("session", guard.remainingMs("camera", now))
+        val signs = setOf(VisibleSign.YAWNING)
+        now += 7_299
+        assertTrue(controller.accept(emptyList(), signs).isEmpty())
+        now++
+        assertEquals(listOf(MonitoringEffect.RepeatWarning(WarningStage.STAGE_3, signs)),
+            controller.accept(emptyList(), signs))
+    }
+
+    @Test
+    fun `new incident during protected speech waits for speaker and quiet boundary stays silent`() {
+        reachStage3WithClosedEyes()
+        controller.accept(emptyList(), emptySet())
+        assertTrue(controller.claimAdvisory(eyeSigns))
+        controller.speakerAccepted("session", 10_300)
+        now += 3_000
+        controller.accept(listOf(event(SignType.PROLONGED_EYE_CLOSURE)))
+        controller.accept(emptyList(), emptySet())
+        assertFalse(controller.claimAdvisory(eyeSigns))
+        now += 7_300
+        assertTrue(controller.claimAdvisory(eyeSigns))
+        now = 68_000
+        assertTrue(controller.tick().single() is MonitoringEffect.RecordStage3Boundary)
     }
 
     private fun reachStage3WithClosedEyes(): List<MonitoringEffect> {

@@ -5,6 +5,8 @@ import { Brand } from '../../components/Brand'
 import { usePortal } from '../providers/portalContext'
 import { authRepository } from '../../repositories/authRepository'
 import { NotificationBell } from '../../features/notifications/NotificationBell'
+import { BrowserPushPrompt } from '../../features/notifications/BrowserPushPrompt'
+import { browserPushConfigured } from '../../lib/browserPush'
 
 const primaryNavigation = [
   { to: '/dashboard', label: 'Dashboard', icon: Gauge },
@@ -48,6 +50,6 @@ export function AppShell() {
     </header>
     <aside className="fixed inset-y-0 left-0 z-30 hidden w-[17rem] border-r border-border-soft bg-raised p-5 pt-[6.25rem] lg:block"><Navigation /></aside>
     {menuOpen && <div className="fixed inset-0 z-40 bg-ink/80 lg:hidden" onMouseDown={(event) => event.currentTarget === event.target && setMenuOpen(false)}><aside role="dialog" aria-modal="true" aria-label="Navigation menu" className="h-full w-[min(88vw,20rem)] border-r border-border bg-raised p-5"><div className="flex items-center justify-between"><Brand /><button ref={closeButtonRef} type="button" aria-label="Close navigation" onClick={() => setMenuOpen(false)} className="grid size-12 place-items-center rounded-control hover:bg-control"><X aria-hidden="true" /></button></div><div className="mt-7 h-[calc(100%-5rem)]"><Navigation onNavigate={() => setMenuOpen(false)} /></div></aside></div>}
-    <main id="main-content" tabIndex={-1} className="min-w-0 lg:col-start-2"><div className="mx-auto w-full max-w-[92rem] px-4 py-6 sm:px-7 sm:py-8 xl:px-10">{history.status === 'error' && <div role="alert" className="mb-6 rounded-control border border-border bg-raised p-4 text-sm leading-6 text-secondary"><p>Your history is hidden because browser storage could not be read.</p><Link to="/settings/history" className="inline-flex min-h-12 items-center font-semibold text-primary underline underline-offset-4">Open History & Storage to retry</Link></div>}<Outlet /></div></main>
+    <main id="main-content" tabIndex={-1} className="min-w-0 lg:col-start-2"><div className="mx-auto w-full max-w-[92rem] px-4 py-6 sm:px-7 sm:py-8 xl:px-10">{browserPushConfigured && <BrowserPushPrompt />}{history.status === 'error' && <div role="alert" className="mb-6 rounded-control border border-border bg-raised p-4 text-sm leading-6 text-secondary"><p>Your history is hidden because browser storage could not be read.</p><Link to="/settings/history" className="inline-flex min-h-12 items-center font-semibold text-primary underline underline-offset-4">Open History & Storage to retry</Link></div>}<Outlet /></div></main>
   </div>
 }

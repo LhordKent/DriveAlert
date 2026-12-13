@@ -35,14 +35,13 @@ data class WarningOutputCommand(
     val spokenAdvisory: String?,
     val repeat: Boolean = false,
 ) {
-    // The camera protocol uses stages to select tracks. A Stage 3 alarm-only
-    // repeat uses the same track as Stage 1 while the monitoring stage stays 3.
+    // Stage 3 uses the Stage 1 alarm track until recovery. The monitoring stage stays 3.
     internal val cameraPlaybackStage: WarningStage
         get() = if (stage == WarningStage.STAGE_3 && spokenAdvisory == null) WarningStage.STAGE_1 else stage
 
     // Include transport and loop scheduling margin over the firmware guard.
     internal val speakerRepeatDelayMs: Long
-        get() = if (cameraPlaybackStage == WarningStage.STAGE_3) STAGE_3_SPEECH_GUARD_MS else 2_300L
+        get() = if (cameraPlaybackStage == WarningStage.STAGE_3) STAGE_3_SPEECH_GUARD_MS else ALARM_INTERVAL_MS
 }
 
 internal const val STAGE_3_SPEECH_GUARD_MS = 10_300L
@@ -172,7 +171,9 @@ class WarningStageController(
                         boundary,
                         additionalSigns = persistentlyActiveSigns,
                     )
-                    effects += MonitoringEffect.ActivateWarning(WarningStage.STAGE_3)
+                    if (persistentlyActiveSigns.isNotEmpty()) {
+                        effects += MonitoringEffect.ActivateWarning(WarningStage.STAGE_3)
+                    }
                     current.nextPeriod(WarningStage.STAGE_3, boundary, persistentlyActiveSigns)
                 } else {
                     WarningPeriod(WarningStage.STAGE_2, boundary, false, 0, emptySet())
@@ -226,6 +227,8 @@ class MonitoringSessionController(
     private val seenEvents = mutableSetOf<Pair<SignType, Long>>()
     private var activeEpisodeSigns = emptySet<VisibleSign>()
     private val warningRepeater = PersistentWarningRepeater()
+    private var awaitingRecovery = emptySet<VisibleSign>()
+    private var speakerFreeAtMs = 0L
     var state: ActiveMonitoringState = ActiveMonitoringState()
         private set
 
@@ -234,6 +237,8 @@ class MonitoringSessionController(
         require(initialDurationMs >= 0L)
         warningStages.reset()
         warningRepeater.reset()
+        awaitingRecovery = emptySet()
+        speakerFreeAtMs = 0L
         seenEvents.clear()
         activeEpisodeSigns = emptySet()
         val now = clock()
@@ -248,6 +253,8 @@ class MonitoringSessionController(
     fun stop() {
         warningStages.reset()
         warningRepeater.reset()
+        awaitingRecovery = emptySet()
+        speakerFreeAtMs = 0L
         seenEvents.clear()
         activeEpisodeSigns = emptySet()
         state = ActiveMonitoringState()
@@ -265,19 +272,13 @@ class MonitoringSessionController(
         if (currentlyConfirmedSigns.isNotEmpty()) effects += warningStages.advance(now, activeEpisodeSigns)
         state = state.copy(durationMs = duration(now), currentStage = warningStages.stage)
         val due = warningRepeater.update(now, currentlyConfirmedSigns)
+        val stage = state.currentStage
+        if (stage == WarningStage.STAGE_3) awaitingRecovery = awaitingRecovery + currentlyConfirmedSigns
+        else awaitingRecovery = emptySet()
         if (effects.any { it is MonitoringEffect.ActivateWarning }) {
             warningRepeater.warningActivated(now)
-        } else {
-            val stage = state.currentStage
-            val eyeClosure = VisibleSign.PROLONGED_EYE_CLOSURE
-            // A yawn or nod reminder must not start another speech track while
-            // the driver's eyes are still closed and need the faster alarm.
-            val reminderSigns = if (stage == WarningStage.STAGE_3 && eyeClosure in currentlyConfirmedSigns) {
-                due.filterTo(linkedSetOf()) { it == eyeClosure }
-            } else due
-            if (stage != null && reminderSigns.isNotEmpty()) {
-                effects += MonitoringEffect.RepeatWarning(stage, reminderSigns)
-            }
+        } else if (stage != null && due.isNotEmpty()) {
+            effects += MonitoringEffect.RepeatWarning(stage, due)
         }
         return effects
     }
@@ -325,9 +326,27 @@ class MonitoringSessionController(
         if (!state.isActive) return emptyList()
         val now = clock()
         val effects = warningStages.advance(now, activeEpisodeSigns)
-        if (effects.any { it is MonitoringEffect.ActivateWarning }) warningRepeater.warningActivated(now)
+        if (warningStages.stage != WarningStage.STAGE_3) awaitingRecovery = emptySet()
+        if (effects.any { it is MonitoringEffect.ActivateWarning }) {
+            warningRepeater.warningActivated(now)
+            if (warningStages.stage == WarningStage.STAGE_3) awaitingRecovery = awaitingRecovery + activeEpisodeSigns
+        }
         state = state.copy(durationMs = duration(now), currentStage = warningStages.stage)
         return effects
+    }
+
+    fun interruptObservations() {
+        awaitingRecovery = emptySet()
+        accept(emptyList(), emptySet())
+    }
+
+    // Called only on fresh, usable frames. Missing measurements cannot prove recovery.
+    internal fun claimAdvisory(normalSigns: Set<VisibleSign>): Boolean {
+        if (state.currentStage != WarningStage.STAGE_3 || awaitingRecovery.isEmpty() ||
+            activeEpisodeSigns.isNotEmpty() || !normalSigns.containsAll(awaitingRecovery) ||
+            clock() < speakerFreeAtMs) return false
+        awaitingRecovery = emptySet()
+        return true
     }
 
     fun setWarningDelivery(status: WarningDeliveryStatus) {
@@ -336,7 +355,9 @@ class MonitoringSessionController(
 
     fun speakerAccepted(sessionId: String, minimumDelayMs: Long) {
         if (state.isActive && state.sessionId == sessionId) {
-            warningRepeater.speakerAccepted(clock(), minimumDelayMs)
+            val now = clock()
+            speakerFreeAtMs = maxOf(speakerFreeAtMs, now + minimumDelayMs)
+            warningRepeater.speakerAccepted(now, minimumDelayMs)
         }
     }
 
@@ -353,16 +374,13 @@ fun WarningStage.warningOutputCommand(sound: WarningSound, volume: PreferredVolu
     stage = this,
     sound = sound,
     volume = volume,
-    spokenAdvisory = if (this == WarningStage.STAGE_1) null else REST_ADVISORY,
+    spokenAdvisory = null,
 )
 
-internal fun MonitoringEffect.RepeatWarning.warningOutputCommand(sound: WarningSound, volume: PreferredVolume): WarningOutputCommand {
-    val command = stage.warningOutputCommand(sound, volume)
-    return if (stage == WarningStage.STAGE_3 && VisibleSign.PROLONGED_EYE_CLOSURE in signs) {
-        command.copy(spokenAdvisory = null, repeat = true)
-    } else {
-        command.copy(repeat = true)
-    }
-}
+internal fun MonitoringEffect.RepeatWarning.warningOutputCommand(sound: WarningSound, volume: PreferredVolume) =
+    stage.warningOutputCommand(sound, volume).copy(repeat = true)
+
+internal fun recoveryAdvisory(sound: WarningSound, volume: PreferredVolume) =
+    WarningOutputCommand(WarningStage.STAGE_3, sound, volume, REST_ADVISORY)
 
 const val REST_ADVISORY = "DriveAlert recommends stopping in a safe place and taking a rest."

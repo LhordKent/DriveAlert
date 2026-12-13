@@ -6,6 +6,12 @@ The portal supports email/password authentication only. It does not provide Goog
 
 The notification bell shows unread Stage 3 alerts from approved Drivers and pending connection requests. It updates while the signed-in portal is open. Opening a Driver's shared history clears that Driver's unread count. A request stays in the bell until it is resolved.
 
+## Browser push
+
+After signing in, eligible contacts see a prompt to enable notifications. Select **Enable notifications** and choose **Allow** in the browser prompt. Shared Stage 3 alerts and new Trusted Contact requests can then reach the browser when the portal is closed. A Stage 3 notification opens the driver's shared history, and a request notification opens **Requests**. The server checks for new requests every two minutes. An existing browser enrollment picks up request support the next time the contact opens the updated portal. **Settings → Notifications** can enable or disable browser alerts even if the sign-in prompt was dismissed. Signing out turns off push for this browser. On iPhone and iPad, open DriveAlert from the Home Screen to enable browser notifications.
+
+For a release, enable the FCM Registration API for the existing Firebase project and set `VITE_FIREBASE_WEB_PUSH_VAPID_KEY` to the public key from **Firebase Project Settings → Cloud Messaging → Web Push certificates**. Apply the notification Worker's D1 migrations, then deploy the Worker before publishing the portal build. Browser and Android installations share the existing five-installation limit per account. For a live smoke test, send a new request to an enrolled contact with their portal closed. After accepting the request, close the portal again and send a Stage 3 event.
+
 ## History retention
 
 Settings → History & Storage offers 1, 3, 7, custom 1–3,650 days, and Keep until I delete (the default). Save applies the choice; shorter periods preview the number of currently loaded records affected and require confirmation. Individual records can be deleted from their detail page, and each driver's shared history can be cleared separately.

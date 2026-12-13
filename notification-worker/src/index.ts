@@ -4,8 +4,9 @@ import { verifyFirebaseToken } from './auth'
 import { approvedConnections, readStageRecord } from './firestore'
 import { contentFor, sendFcm } from './fcm'
 import { trustedContactEmailRequest } from './emailLookup'
-import { CONNECTION_DETAILS_PATH, DEVICE_DRIVER_DETAILS_PATH, connectionDetailsRequest } from './connectionDetails'
+import { CONNECTION_DETAILS_PATH, DEVICE_DRIVER_DETAILS_PATH, DRIVEALERT_WEB_ORIGINS, connectionDetailsRequest } from './connectionDetails'
 import { ADMIN_DEVICES_PATH, adminDevicesRequest } from './adminDevices'
+import { pushTrustedContactRequests } from './trustedContactRequestPush'
 import type { DispatchRequest, Env, StageRecord } from './types'
 
 const ID_PATTERN = /^[A-Za-z0-9:_-]{1,160}$/
@@ -38,16 +39,21 @@ function validateDispatch(value: DispatchRequest): void {
 }
 
 async function registerDevice(request: Request, env: Env, uid: string): Promise<Response> {
-  const body = await parseBody<{ installationId?: string; fcmToken?: string }>(request)
-  if (!body.installationId || !ID_PATTERN.test(body.installationId) || !body.fcmToken || body.fcmToken.length > 4096) {
+  const body = await parseBody<{ installationId?: unknown; fcmToken?: unknown; supportsRequestPush?: unknown } | null>(request)
+  if (typeof body?.installationId !== 'string' || !ID_PATTERN.test(body.installationId) ||
+      typeof body.fcmToken !== 'string' || !body.fcmToken || body.fcmToken.length > 4096) {
     return json(400, { status: 'INVALID_REQUEST' })
   }
   const now = Date.now()
+  const requestPushSince = body.installationId.startsWith('web:') && body.supportsRequestPush === true ? now : null
   await env.DB.batch([
     env.DB.prepare('DELETE FROM installations WHERE fcm_token = ? AND installation_id <> ?').bind(body.fcmToken, body.installationId),
-    env.DB.prepare(`INSERT INTO installations(installation_id,user_id,fcm_token,updated_at) VALUES(?,?,?,?)
-      ON CONFLICT(installation_id) DO UPDATE SET user_id=excluded.user_id,fcm_token=excluded.fcm_token,updated_at=excluded.updated_at`)
-      .bind(body.installationId, uid, body.fcmToken, now),
+    env.DB.prepare(`INSERT INTO installations(installation_id,user_id,fcm_token,updated_at,request_push_since) VALUES(?,?,?,?,?)
+      ON CONFLICT(installation_id) DO UPDATE SET user_id=excluded.user_id,fcm_token=excluded.fcm_token,
+        updated_at=excluded.updated_at,request_push_since=CASE
+          WHEN installations.user_id=excluded.user_id AND excluded.request_push_since IS NOT NULL
+          THEN COALESCE(installations.request_push_since,excluded.request_push_since) ELSE excluded.request_push_since END`)
+      .bind(body.installationId, uid, body.fcmToken, now, requestPushSince),
     env.DB.prepare(`DELETE FROM installations WHERE user_id = ? AND installation_id NOT IN
       (SELECT installation_id FROM installations WHERE user_id = ? ORDER BY updated_at DESC LIMIT 5)`).bind(uid, uid),
   ])
@@ -240,9 +246,26 @@ async function route(request: Request, env: Env): Promise<Response> {
   return json(404, { status: 'NOT_FOUND' })
 }
 
+async function handleRequest(request: Request, env: Env): Promise<Response> {
+  try {
+    await env.DB.prepare("DELETE FROM dispatch_groups WHERE completed_at IS NOT NULL AND completed_at < ?")
+      .bind(Date.now() - COMPLETED_RETENTION_MS).run()
+    return await route(request, env)
+  } catch (error) {
+    if (error instanceof SyntaxError) return json(400, { status: 'INVALID_REQUEST' })
+    const code = errorCode(error)
+    if (code.startsWith('AUTH_')) return json(401, { status: code })
+    if (['INVALID_REQUEST', 'CONTENT_TYPE_REQUIRED', 'RECORD_INVALID', 'RECORD_NOT_FOUND'].includes(code)) {
+      return json(400, { status: code })
+    }
+    return json(503, { status: code })
+  }
+}
+
 export default {
-  async scheduled(_event, env) {
-    await reconcileSandboxPayments(env)
+  async scheduled(_event, env, context) {
+    context.waitUntil(reconcileSandboxPayments(env))
+    context.waitUntil(pushTrustedContactRequests(env))
   },
   async fetch(request: Request, env: Env): Promise<Response> {
     const path = new URL(request.url).pathname
@@ -252,17 +275,19 @@ export default {
     if (path === CONNECTION_DETAILS_PATH || path === DEVICE_DRIVER_DETAILS_PATH) {
       return connectionDetailsRequest(request, env)
     }
-    try {
-      await env.DB.prepare("DELETE FROM dispatch_groups WHERE completed_at IS NOT NULL AND completed_at < ?")
-        .bind(Date.now() - COMPLETED_RETENTION_MS).run()
-      return await route(request, env)
-    } catch (error) {
-      const code = errorCode(error)
-      if (code.startsWith('AUTH_')) return json(401, { status: code })
-      if (['INVALID_REQUEST', 'CONTENT_TYPE_REQUIRED', 'RECORD_INVALID', 'RECORD_NOT_FOUND'].includes(code)) {
-        return json(400, { status: code })
-      }
-      return json(503, { status: code })
+    const origin = request.headers.get('origin')
+    if (!origin || (path !== '/v1/devices' && !path.startsWith('/v1/devices/'))) return handleRequest(request, env)
+    if (!DRIVEALERT_WEB_ORIGINS.has(origin)) return json(403, { status: 'ORIGIN_NOT_ALLOWED' })
+
+    const headers = {
+      'access-control-allow-origin': origin,
+      'access-control-allow-methods': path === '/v1/devices' ? 'PUT' : 'DELETE',
+      'access-control-allow-headers': 'Authorization, Content-Type',
+      vary: 'Origin',
     }
+    if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers })
+    const response = await handleRequest(request, env)
+    for (const [name, value] of Object.entries(headers)) response.headers.set(name, value)
+    return response
   },
 } satisfies ExportedHandler<Env>

@@ -5,6 +5,7 @@ import com.lhordkent.drivealert.monitoring.MonitoringEffect
 import com.lhordkent.drivealert.monitoring.WarningDeliveryStatus
 import com.lhordkent.drivealert.monitoring.activateSafely
 import com.lhordkent.drivealert.monitoring.warningOutputCommand
+import com.lhordkent.drivealert.monitoring.recoveryAdvisory
 import com.lhordkent.drivealert.postauth.PreferredVolume
 import com.lhordkent.drivealert.postauth.VisibleSign
 import com.lhordkent.drivealert.postauth.WarningSound
@@ -83,10 +84,14 @@ class HttpWarningOutputGatewayTest {
     }
 
     @Test
-    fun `stage intent serializes without advisory text or physical track numbers`() {
+    fun `only recovery selects the mixed recording for every sound and volume`() {
+        for (sound in WarningSound.values()) for (volume in PreferredVolume.values()) {
+            assertEquals("stage=3&sound=$sound&volume=$volume", recoveryAdvisory(sound, volume).toWarningWirePayload())
+        }
         WarningStage.values().forEach { stage ->
             val payload = stage.command().toWarningWirePayload()
-            assertTrue(payload.startsWith("stage=${stage.ordinal + 1}&"))
+            val trackStage = if (stage == WarningStage.STAGE_2) 2 else 1
+            assertTrue(payload.startsWith("stage=$trackStage&"))
             assertTrue(!payload.contains("advisory"))
             assertTrue(!payload.contains("track"))
         }

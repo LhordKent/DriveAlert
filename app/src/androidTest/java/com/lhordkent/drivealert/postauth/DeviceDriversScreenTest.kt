@@ -32,7 +32,7 @@ class DeviceDriversScreenTest {
         val active = DeviceDriverMembership("${id}__driver", id, "owner", "driver", "Maria", "Family camera", "ACTIVE", 2)
         val owner = DeviceOwnership(id, "owner", "Family camera")
         var request: RetirementRequest? = null
-        compose.setContent { DriveAlertTheme { ScrollableScreen("Additional Drivers", {}) {
+        compose.setContent { DriveAlertTheme { ScrollableScreen("Driver Management", {}) {
             DeviceDriversContent(DeviceDriversState(DeviceAccessOverview(owned = listOf(owner), managed = listOf(active)), selectedDeviceId = id),
                 {}, {}, {}, {}, {}, {}, { _, _ -> }, onRetire = { request = it })
         } } }
@@ -55,7 +55,7 @@ class DeviceDriversScreenTest {
         val pending = DeviceDriverMembership("${id}__pending", id, "owner", "pending", "Pending driver", "Family camera", "PENDING", 1)
         val owner = DeviceOwnership(id, "owner", "Family camera")
         var request: RetirementRequest? = null
-        compose.setContent { DriveAlertTheme { ScrollableScreen("Additional Drivers", {}) {
+        compose.setContent { DriveAlertTheme { ScrollableScreen("Driver Management", {}) {
             DeviceDriversContent(DeviceDriversState(DeviceAccessOverview(owned = listOf(owner), managed = listOf(pending)), selectedDeviceId = id),
                 {}, {}, {}, {}, {}, {}, { _, _ -> }, onRetire = { request = it })
         } } }
@@ -72,7 +72,7 @@ class DeviceDriversScreenTest {
             selectedDeviceId = "AABBCCDDEEFF"))
         var confirmations = 0
         var searches = 0
-        compose.setContent { DriveAlertTheme { ScrollableScreen("Additional Drivers", {}) {
+        compose.setContent { DriveAlertTheme { ScrollableScreen("Driver Management", {}) {
             DeviceDriversContent(
                 state.value, {}, {},
                 { state.value = state.value.copy(inviteInput = it, inviteLookupError = null) },
@@ -133,7 +133,7 @@ class DeviceDriversScreenTest {
         var opened: String? = null
         compose.setContent {
             DriveAlertTheme {
-                ScrollableScreen("Additional Drivers", {}) {
+                ScrollableScreen("Driver Management", {}) {
                     DeviceDriversContent(
                         state.value, {}, {}, {}, {}, {}, {}, { _, _ -> },
                         onOpenCheckout = { opened = it },
@@ -169,7 +169,7 @@ class DeviceDriversScreenTest {
         compose.setContent {
             DriveAlertTheme(darkTheme = false) {
                 CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, 1.5f)) {
-                    ScrollableScreen("Additional Drivers", {}) {
+                    ScrollableScreen("Driver Management", {}) {
                         DeviceDriversContent(state, {}, {}, {}, {}, {}, {}, { _, _ -> })
                     }
                 }
@@ -188,7 +188,7 @@ class DeviceDriversScreenTest {
         val primaryEmail = "ana@example.test"
         val state = mutableStateOf(DeviceDriversState(overview = DeviceAccessOverview(incoming = listOf(member))))
         var next: String? = null
-        compose.setContent { DriveAlertTheme { ScrollableScreen("Additional Drivers", {}) {
+        compose.setContent { DriveAlertTheme { ScrollableScreen("Driver Management", {}) {
             DeviceDriversContent(state.value, {}, {}, {}, {}, {}, {}, { _, status ->
                 next = status
                 state.value = state.value.copy(overview = DeviceAccessOverview(incoming = listOf(member.copy(status = status, revision = 3))))
@@ -225,7 +225,7 @@ class DeviceDriversScreenTest {
             selectedDeviceId = deviceId,
         ))
         val details = mutableStateOf(emptyMap<String, DeviceDriverDetails>())
-        compose.setContent { DriveAlertTheme { ScrollableScreen("Additional Drivers", {}) {
+        compose.setContent { DriveAlertTheme { ScrollableScreen("Driver Management", {}) {
             DeviceDriversContent(state.value, {}, {}, {}, {}, {}, {}, { id, status ->
                 val members = state.value.overview.managed.map { if (it.id == id) it.copy(status = status) else it }
                 state.value = state.value.copy(overview = state.value.overview.copy(managed = members))
@@ -257,7 +257,7 @@ class DeviceDriversScreenTest {
     @Test fun primaryRoleAndSingleDeviceAreReadableWithoutExpandingOrSelecting() {
         val state = mutableStateOf(DeviceDriversState(overview = DeviceAccessOverview(owned = listOf(
             DeviceOwnership("AABBCCDDEEFF", "owner", "DriveAlert-E9D4"))), selectedDeviceId = "AABBCCDDEEFF"))
-        compose.setContent { DriveAlertTheme { ScrollableScreen("Additional Drivers", {}) {
+        compose.setContent { DriveAlertTheme { ScrollableScreen("Driver Management", {}) {
             DeviceDriversContent(state.value, {}, { id -> state.value = state.value.copy(selectedDeviceId = id) }, {}, {}, {}, {}, { _, _ -> })
         } } }
         compose.onNodeWithText("Manage driver access").assertDoesNotExist()
