@@ -36,10 +36,14 @@ function matchesProof(expected: string, supplied: string): boolean {
 }
 
 function visibleMemberships(docs: Map<string, CheckoutDocument>, device: string, owner: string) {
-  return [...docs.values()].filter(({ path, data }) =>
+  const membershipsForOwner = [...docs.values()].filter(({ path, data }) =>
     path.startsWith(memberships + '/') && data.deviceId === device && data.ownerUserId === owner &&
-    ['ACTIVE', 'PENDING'].includes(String(data.status)),
+    ['ACTIVE', 'PENDING', 'REMOVING'].includes(String(data.status)),
   )
+  if (membershipsForOwner.some(({ data }) => data.status === 'REMOVING')) {
+    throw new CheckoutError(409, 'REMOVAL_PENDING')
+  }
+  return membershipsForOwner
 }
 
 function put(docs: Map<string, CheckoutDocument>, path: string, data: CheckoutWrite['data'], patch = false): CheckoutWrite {

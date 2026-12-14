@@ -1,12 +1,18 @@
 # DriveAlert System Audit — 2026-11-11
 
-## Current status (plain English) - last updated 2026-12-13
+## Current status (plain English) - last updated 2026-12-14
+
+- **Android release check (2026-12-14).** Driver Management now shows when removal needs Bluetooth confirmation. Offline access may continue until the camera confirms. Gradle confirmed the APK and 369 passing Android unit tests were up to date. The APK signature matches the December 9 release. Live rules, Worker compatibility and camera removal were not verified in this release check.
+
+- **Mobile verification preview (2026-12-14).** A signup using the Android and Firebase emulators displayed the verification screen, the email-sent message, and the automatic continuation instructions. Captured [the mobile screen](output/DriveAlert-Email-Verification-Mobile.png) while the test account was waiting for verification.
+
+- **Push registration repaired (2026-12-14).** Live Worker dc707ce7 required a missing database column, causing HTTP 503 when enabling notifications. Applied D1 migration 0005 and verified the registration query with a temporary row, then verified cleanup. All 12 dispatch tests passed. Chrome retry and live request delivery remain unverified.
 
 - **Driver Management (2026-12-13).** Renamed Additional Drivers and updated its subtitle, title and related Android messages. Installed the current debug build including the alarm changes in place on the TECNO LE6h. Tests skipped by request. Parked speaker check pending.
 
 - **Android alarm update (2026-12-13, local).** All three signs share one repeating alarm at every stage. Only Stage 3 requests the existing combined recording once after confirmed recovery. The current recording can finish before another alarm starts. No firmware changes permitted going forward. All 368 unit tests passed, Android test sources compiled, and the debug APK signature verified. Saved output/DriveAlert-2026-12-13-recovery-reminder.apk. Installed with Driver Management. Parked speaker verification pending.
 
-- **Trusted Contact request push (2026-12-10, local).** The browser notification now covers new pending Driver invitations and opens Requests. The Worker checks every two minutes and retries within 15 minutes, with per-installation deduplication. The web and Worker checks passed. Chromium displayed both notification types with the portal closed using injected test messages. The production D1 migration, deployment, and live request delivery test are pending.
+- **Trusted Contact request push (2026-12-10, local).** The browser notification now covers new pending Driver invitations and opens Requests. The Worker checks every two minutes and retries within 15 minutes, with per-installation deduplication. The web and Worker checks passed. Chromium displayed both notification types with the portal closed using injected test messages. Worker and D1 are live as of Dec 14. The request-capable web release and live request delivery test remain pending.
 
 - **Browser push (2026-12-10, live).** After a verified Trusted Contact signs in, the portal offers to enable Stage 3 system notifications. Enable opens the browser Allow prompt. Settings can also turn push on or off. The web and Worker checks passed, and Chromium displayed a simulated push with the portal closed. Published the portal and notification Worker. Verified the live prompt bundle, service worker, manifest, browser registration preflight, and that unsigned registrations are rejected. An isolated Chrome profile obtained a production FCM token and displayed a live test push with the DriveAlert tab closed. The test registration was removed. A separate live test with two temporary accounts passed through Firestore, the notification Worker and Firebase to Brave with the portal tab closed. The input was a simulated Stage 3 record submitted as the test Driver. Removed the temporary accounts, Firestore records, and browser registration. Physical camera detection was not part of this test. The screenshot retest passed again and Brave reported the notification 1.3 seconds after dispatch. See output/DriveAlert-2026-12-10-brave-push-retest/.
 

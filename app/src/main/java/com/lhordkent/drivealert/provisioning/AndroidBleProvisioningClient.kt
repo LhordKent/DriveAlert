@@ -36,6 +36,7 @@ class AndroidBleProvisioningClient(
     private val allowCommand: () -> Boolean = { true },
     private val credentialProvider: () -> com.lhordkent.drivealert.device.DeviceCredential? = { null },
     private val onSessionAuthorized: (String, String) -> Unit = { _, _ -> },
+    private val onRemovalConfirmed: () -> Unit = {},
     private val revocationProvider: () -> List<Pair<String, Long>> = { emptyList() },
 ) : Closeable {
     private val bluetoothManager = context.getSystemService(BluetoothManager::class.java)
@@ -55,6 +56,8 @@ class AndroidBleProvisioningClient(
     private var intentionalDisconnect = false
     private var authenticationNonce: String? = null
     private var checkingRetirement = false
+    private var removalTarget: Pair<String, Long>? = null
+    private var waitingForRevocation = false
     private val revocations = ArrayDeque<Pair<String, Long>>()
     private val connectionTimeout = Runnable {
         if (gatt != null) {
@@ -271,7 +274,7 @@ class AndroidBleProvisioningClient(
         mainHandler.postDelayed(scanTimeout, SCAN_TIMEOUT_MS)
     }
 
-    fun connect(deviceId: String) {
+    fun connect(deviceId: String, removal: Pair<String, Long>? = null) {
         val device = devices[deviceId] ?: run {
             emit(ProvisioningEvent.Failed("Selected DriveAlert device is no longer available."))
             return
@@ -279,6 +282,7 @@ class AndroidBleProvisioningClient(
         stopScan()
         closeGatt()
         selectedDevice = device
+        removalTarget = removal
         intentionalDisconnect = false
         Log.d("DriveAlertBle", "Connecting to selected setup device")
         emit(ProvisioningEvent.Connecting(deviceId))
@@ -436,10 +440,23 @@ class AndroidBleProvisioningClient(
                 try { onSessionAuthorized(credential.deviceId, token) }
                 catch (_: Exception) { emit(ProvisioningEvent.Failed("Could not save the authorized device session. Retry setup.")); return }
                 revocations.clear()
-                if (credential.owner) revocations.addAll(revocationProvider())
+                val target = removalTarget
+                if (target != null) {
+                    if (!credential.owner) {
+                        emit(ProvisioningEvent.Failed("Connect as the camera's primary driver to finish removal."))
+                        return
+                    }
+                    revocations.add(target)
+                } else if (credential.owner) revocations.addAll(revocationProvider())
                 completeRevocationSync()
             }
-            status == "AUTH_REVOKED" -> completeRevocationSync()
+            status == "AUTH_REVOKED" && waitingForRevocation -> {
+                waitingForRevocation = false
+                if (removalTarget != null) {
+                    closeGatt()
+                    onRemovalConfirmed()
+                } else completeRevocationSync()
+            }
             status.startsWith("AUTH_ERROR|") || status == "AUTH_REQUIRED" -> {
                 val message = when {
                     checkingRetirement -> "This camera could not confirm retirement support. Update its firmware and reconnect."
@@ -532,6 +549,8 @@ class AndroidBleProvisioningClient(
     private fun completeRevocationSync() {
         if (revocations.isNotEmpty()) {
             val (account, serial) = revocations.removeFirst()
+            waitingForRevocation = true
+            waitForCommand()
             enqueueCommands(listOf("REVOKE|$account|$serial"))
         } else {
             emit(ProvisioningEvent.BleReady)
@@ -543,6 +562,8 @@ class AndroidBleProvisioningClient(
     }
 
     private fun closeGatt() {
+        removalTarget = null
+        waitingForRevocation = false
         checkingRetirement = false
         authenticationNonce = null
         revocations.clear()

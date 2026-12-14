@@ -158,7 +158,7 @@ class DeviceDriversViewModel(application: Application) : AndroidViewModel(applic
             val match = container.trustedContactRepository.resolveConnectionCode(current.inviteInput)
                 ?: error("No active account was found. Check the connection code.")
             check(match.userId != userId) { "Your primary driver access is already included." }
-            check(current.overview.managed.none { it.deviceId == id && it.driverUserId == match.userId && it.status in listOf("PENDING", "ACTIVE") }) {
+            check(current.overview.managed.none { it.deviceId == id && it.driverUserId == match.userId && it.status in listOf("PENDING", "ACTIVE", "REMOVING") }) {
                 "This driver is already invited or authorized."
             }
             DeviceDriverInviteTarget.ByCode(match)
@@ -227,7 +227,12 @@ class DeviceDriversViewModel(application: Application) : AndroidViewModel(applic
         mutableState.update { it.copy(error = "Could not open Maya. Try again.") }
     }
 
-    fun transition(id: String, status: String) = runAction(if (status == "ACTIVE") "Driver access activated." else "Device access updated. After removing a driver, reconnect as the primary driver over Bluetooth to sync the change to the device.") { userId ->
+    fun startRemoval(member: com.lhordkent.drivealert.data.device.DeviceDriverMembership) = runAction(null) { userId ->
+        val overview = repository.transition(userId, member.id, "REMOVING", member.revision)
+        mutableState.update { it.copy(overview = overview) }
+    }
+
+    fun transition(id: String, status: String) = runAction(if (status == "ACTIVE") "Driver access activated." else "Device access updated.") { userId ->
         val overview = repository.transition(userId, id, status)
         mutableState.update { it.copy(overview = overview) }
     }
@@ -292,6 +297,7 @@ internal const val FORMER_PRIMARY_MESSAGE =
 fun deviceRetirementError(error: Throwable): String = when (error) {
     is DeviceRetirementException -> when (error.status) {
         "PRIMARY_DRIVER_REQUIRED" -> "Only the current primary driver can retire this device."
+        "REMOVAL_PENDING" -> "Finish the pending driver removal before retiring."
         "SUCCESSOR_REQUIRED" -> "An additional driver now has access. Refresh Driver Management and choose a successor."
         "SUCCESSOR_UNAVAILABLE" -> "That driver is no longer eligible. Refresh Driver Management and choose again."
         "RETIREMENT_CHANGED" -> "The device's retirement changed. Refresh Driver Management or reconnect to the camera."

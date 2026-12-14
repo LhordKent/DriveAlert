@@ -17,6 +17,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import com.lhordkent.drivealert.data.connection.DeviceDriverDetails
 import com.lhordkent.drivealert.data.device.DriverCheckoutStatus
+import com.lhordkent.drivealert.data.device.DeviceDriverMembership
 import com.lhordkent.drivealert.data.device.DeviceOwnership
 import com.lhordkent.drivealert.data.device.RetirementRequest
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -38,6 +39,7 @@ private const val ADDITIONAL_DRIVER_CHECKOUT_PRICE = "₱500.00"
 fun DeviceDriversPanel(
     viewModel: DeviceDriversViewModel,
     userId: String?,
+    onFinishRemoval: (DeviceDriverMembership) -> Unit = {},
     onResumeRetirement: (RetirementRequest) -> Unit = {},
     onRetire: (RetirementRequest) -> Unit = viewModel::retireOnline,
 ) {
@@ -76,7 +78,9 @@ fun DeviceDriversPanel(
         state, { detailsRefresh++; viewModel.refresh() }, viewModel::selectDevice, viewModel::setInviteInput,
         viewModel::lookup, viewModel::confirmActivation, viewModel::dismissTarget, viewModel::transition,
         viewModel::setInviteByEmail, details,
-        viewModel::checkCheckout, openCheckout, onRetire, onResumeRetirement,
+        viewModel::checkCheckout, openCheckout, onRetire,
+        onFinishRemoval = onFinishRemoval, onResumeRetirement = onResumeRetirement,
+        onStartRemoval = viewModel::startRemoval,
     )
 }
 
@@ -95,8 +99,11 @@ internal fun DeviceDriversContent(
     onCheckCheckout: (String) -> Unit = {},
     onOpenCheckout: (String) -> Unit = {},
     onRetire: (RetirementRequest) -> Unit = {},
+    onStartRemoval: (DeviceDriverMembership) -> Unit = {},
+    onFinishRemoval: (DeviceDriverMembership) -> Unit = {},
     onResumeRetirement: (RetirementRequest) -> Unit = {},
 ) {
+    var pendingConfirmation by remember { mutableStateOf<DeviceDriverMembership?>(null) }
     var removal by remember { mutableStateOf<Pair<String, String>?>(null) }
     var retirementDevice by remember { mutableStateOf<DeviceOwnership?>(null) }
     val savedOwners = state.grants.filter { it.status == "OWNER" && it.allowed }
@@ -146,7 +153,7 @@ internal fun DeviceDriversContent(
                 Spacer(Modifier.height(24.dp))
                 Text("Additional drivers", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
                 val additionalDrivers = state.overview.managed.filter {
-                    it.deviceId == device.deviceId && it.status in visibleDriverAccess
+                    it.deviceId == device.deviceId && (it.status in visibleDriverAccess || it.status == "REMOVING")
                 }
                 Spacer(Modifier.height(8.dp))
                 SecondaryButton(
@@ -156,7 +163,7 @@ internal fun DeviceDriversContent(
                         else onResumeRetirement(RetirementRequest(device.deviceId, device.displayName, device.retirementSuccessor,
                             additionalDrivers.firstOrNull { it.driverUserId == device.retirementSuccessor }?.driverDisplayName))
                     },
-                    enabled = !state.busy,
+                    enabled = !state.busy && additionalDrivers.none { it.status == "REMOVING" },
                 )
                 if (device.retirementId != null) {
                     Text("Reconnect to the camera over Bluetooth to finish. Driver access changes are paused.",
@@ -174,7 +181,11 @@ internal fun DeviceDriversContent(
                         color = TextSecondary,
                     )
                     Spacer(Modifier.height(8.dp))
-                    if (member.status == "PENDING") {
+                    if (member.status == "REMOVING") {
+                        Text("Removal pending. Offline access may still work until the camera confirms.", color = TextSecondary)
+                        Spacer(Modifier.height(8.dp))
+                        PrimaryButton("Finish removal", { onFinishRemoval(member) }, enabled = !state.busy)
+                    } else if (member.status == "PENDING") {
                         PrimaryButton("Activate access", { onTransition(member.id, "ACTIVE") }, enabled = !state.busy && device.retirementId == null)
                         Spacer(Modifier.height(8.dp))
                         SecondaryButton(
@@ -185,7 +196,10 @@ internal fun DeviceDriversContent(
                     } else {
                         PrimaryButton(
                             "Remove driver",
-                            { removal = member.id to "REMOVED" },
+                            {
+                                if (device.onlineManaged) removal = member.id to "REMOVED"
+                                else pendingConfirmation = member
+                            },
                             enabled = !state.busy && device.retirementId == null,
                             containerColor = DriveRedPressed,
                         )
@@ -275,10 +289,6 @@ internal fun DeviceDriversContent(
                 }
             }
             Spacer(Modifier.height(16.dp))
-            if (state.overview.owned.isNotEmpty() || savedOwners.isNotEmpty()) {
-                Text("After removing a driver, reconnect to the device as the primary driver over Bluetooth to apply the removal on the device too.", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
-                Spacer(Modifier.height(12.dp))
-            }
             Text("Each driver's calibration and alert history stay separate.", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
             Spacer(Modifier.height(20.dp))
             SecondaryButton(if (state.busy) "Updating access…" else "Refresh access online", onRefresh, enabled = !state.busy)
@@ -360,9 +370,17 @@ internal fun DeviceDriversContent(
             },
         )
     }
+    pendingConfirmation?.let { member ->
+        ConfirmDialog("Remove ${member.driverDisplayName}?",
+            "Online access stops first. Tap Finish removal and connect to ${member.deviceDisplayName} over Bluetooth to block offline access. Saved history is kept.",
+            "Start removal", onConfirm = {
+                pendingConfirmation = null
+                onStartRemoval(member)
+            }, onDismiss = { pendingConfirmation = null }, actionColor = TextPrimary)
+    }
     removal?.let { (id, next) ->
         ConfirmDialog("${if (next == "LEFT") "Leave device" else if (next == "CANCELLED") "Cancel invitation" else "Remove driver"}?",
-            "The app blocks access after its next sync. Reconnect as the primary driver over Bluetooth to apply the change on the device too. Saved history is kept.",
+            "This updates access online. Saved history is kept.",
             "Confirm", onConfirm = { removal = null; onTransition(id, next) }, onDismiss = { removal = null }, actionColor = TextPrimary)
     }
 }

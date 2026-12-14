@@ -76,6 +76,7 @@ fun WifiProvisioningPanel(
     val locationManager = remember { context.getSystemService(LocationManager::class.java) }
     val state by provisioningViewModel.state.collectAsState()
     val authorization by provisioningViewModel.authorization.collectAsState()
+    val removal by provisioningViewModel.removal.collectAsState()
     val retirementRequest by provisioningViewModel.retirementRequest.collectAsState()
     val additionalDriverNotice by provisioningViewModel.additionalDriverNotice.collectAsState()
     var ssid by rememberSaveable { mutableStateOf("") }
@@ -90,6 +91,9 @@ fun WifiProvisioningPanel(
         AdditionalDriverConnectionNotice(provisioningViewModel::acknowledgeAdditionalDriverNotice)
     }
     if (showsSavedCameraConnection(vision)) {
+        removal?.let {
+            Text("Disconnect the camera, then connect to ${it.deviceDisplayName} over Bluetooth to finish removal.", color = TextSecondary)
+        }
         retirementRequest?.let { request ->
             Text(
                 "Disconnect the camera, then scan for ${request.deviceName} to finish retirement over Bluetooth.",
@@ -171,6 +175,11 @@ fun WifiProvisioningPanel(
     }
 
     GroupSurface {
+        removal?.let {
+            Text("Removal pending", style = MaterialTheme.typography.titleLarge, color = TextPrimary)
+            Text("Connect to ${it.deviceDisplayName} to block ${it.driverDisplayName} on the camera. Stay online until removal is confirmed.",
+                color = TextSecondary, modifier = Modifier.padding(bottom = 12.dp))
+        }
         retirementRequest?.let { request ->
             Text("Retire as primary driver", style = MaterialTheme.typography.titleLarge, color = TextPrimary)
             Text(request.deviceName, color = TextPrimary)
@@ -215,7 +224,7 @@ fun WifiProvisioningPanel(
 
         Spacer(Modifier.height(16.dp))
         if (authorization.checking && state.stage != ProvisioningStage.DEVICE_FOUND) {
-            Text("Checking device access…", color = TextSecondary, modifier = Modifier.padding(bottom = 12.dp))
+            Text(if (removal != null) "Confirming removal…" else "Checking device access…", color = TextSecondary, modifier = Modifier.padding(bottom = 12.dp))
         }
         if (state.stage != ProvisioningStage.DEVICE_FOUND && !authorization.claimable) {
             authorization.message?.let { Text(it, color = DriveRed, modifier = Modifier.padding(bottom = 12.dp)) }
@@ -421,7 +430,7 @@ fun WifiProvisioningPanel(
             onDismiss = { showRestartRecovery = false }, actionColor = TextPrimary)
     }
 
-    if (retirementRequest == null && !provisioningViewModel.hasRetirementReceipt() &&
+    if (removal == null && retirementRequest == null && !provisioningViewModel.hasRetirementReceipt() &&
         additionalDriverNotice == null && !showLocationPrompt && !showRestartRecovery && !authorization.claimable &&
         shouldPromptForHotspot(state, hotspotState, hotspotPromptDismissed)
     ) {

@@ -121,7 +121,7 @@ export class DeviceCheckoutService {
           targetProfile?.data.connectionCode !== target.code || entry?.active !== true || entry.ownerUserId !== target.uid) {
           throw new CheckoutError(409, 'DRIVER_NOT_ELIGIBLE')
         }
-        if (['PENDING', 'ACTIVE'].includes(String(read.get(membershipPath)?.data.status))) {
+        if (['PENDING', 'ACTIVE', 'REMOVING'].includes(String(read.get(membershipPath)?.data.status))) {
           throw new CheckoutError(409, 'DRIVER_ALREADY_ADDED')
         }
         const order: Order = {
@@ -286,7 +286,7 @@ export class DeviceCheckoutService {
           read.get(ownerProfile)?.data.connectionCode === order.ownerCode && read.get(targetProfile)?.data.connectionCode === order.driverCode &&
           ownerCode?.ownerUserId === order.ownerUid && ownerCode.active === true &&
           driverCode?.ownerUserId === order.driverUid && driverCode.active === true &&
-          !['ACTIVE', 'PENDING'].includes(String(oldAccess?.status))
+          !['ACTIVE', 'PENDING', 'REMOVING'].includes(String(oldAccess?.status))
         if (eligible) {
           if (root?.kind !== 'OWNER' || root.ownerUserId !== order.ownerUid || typeof root.secret !== 'string') {
             throw new Error('OWNER_CREDENTIAL_UNAVAILABLE')

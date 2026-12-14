@@ -527,13 +527,13 @@ fun DriveAlertApp(
             composable(PostAuthRoutes.DRIVER_DEVICE_CONNECTION) {
                 DeviceConnectionScreen(
                     onBack = {
-                        provisioningViewModel?.exitRetirement()
+                        provisioningViewModel?.exitDriverAction()
                         navController.popBackStack()
                     },
                     provisioningViewModel = provisioningViewModel,
                     vision = visionState,
                     onManageDeviceAccess = {
-                        provisioningViewModel?.exitRetirement()
+                        provisioningViewModel?.exitDriverAction()
                         navController.navigate(PostAuthRoutes.DRIVER_SUBSCRIPTIONS) { launchSingleTop = true }
                     },
                     onDisconnect = onDisconnectDevice,
@@ -555,6 +555,10 @@ fun DriveAlertApp(
                     deviceDriversViewModel?.let {
                         com.lhordkent.drivealert.ui.postauth.DeviceDriversPanel(
                             it, sessionState.user?.uid,
+                            onFinishRemoval = { member ->
+                                provisioningViewModel?.beginRemoval(member)
+                                navController.navigate(PostAuthRoutes.DRIVER_DEVICE_CONNECTION) { launchSingleTop = true }
+                            },
                             onResumeRetirement = { request ->
                                 provisioningViewModel?.beginRetirement(request)
                                 navController.navigate(PostAuthRoutes.DRIVER_DEVICE_CONNECTION) { launchSingleTop = true }

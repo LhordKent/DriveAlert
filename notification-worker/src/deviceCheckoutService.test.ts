@@ -141,6 +141,8 @@ describe('additional driver sandbox checkout', () => {
     await expect(service.start('owner', device, target)).rejects.toThrow('DRIVER_NOT_ELIGIBLE')
     set(access, { status: 'PENDING', revision: 1 })
     await expect(service.start('owner', device, target)).rejects.toThrow('DRIVER_ALREADY_ADDED')
+    set(access, { status: 'REMOVING', revision: 3 })
+    await expect(service.start('owner', device, target)).rejects.toThrow('DRIVER_ALREADY_ADDED')
     expect(maya.create).not.toHaveBeenCalled()
   })
 

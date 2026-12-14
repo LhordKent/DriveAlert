@@ -49,6 +49,18 @@ async function fixture(device: string, active: boolean) {
 }
 
 describe.skipIf(!emulator)('primary driver retirement with Firestore transactions', () => {
+  it('requires camera removal to finish before either retirement path', async () => {
+    const device = 'AA4BCCDDEE77'
+    const { store, service, access } = await fixture(device, true)
+    const path = access(other)
+    await store.transaction([path], async docs => ({
+      result: undefined,
+      writes: [{ path, data: { status: 'REMOVING' }, previous: docs.get(path), patch: true }],
+    }))
+    await expect(service.prepare(former, device, successor)).rejects.toThrow('REMOVAL_PENDING')
+    await expect(service.retireOnline(former, device, successor, '')).rejects.toThrow('REMOVAL_PENDING')
+  })
+
   it('promotes and reassigns a sealed camera using credentials supported by the existing firmware', async () => {
     const device = 'AA6BCCDDEEFF'
     const { store, service, owner, marker, access, credential } = await fixture(device, true)

@@ -169,11 +169,15 @@ describe("DriveAlert device ownership and sandbox access", () => {
     assert(first.acceptedAt.isEqual(first.requestedAt));
     assert.equal((await getDoc(secret)).data().serial, 1);
     await assert.rejects(transition(driver, driver, "DECLINED"));
+    await assert.rejects(transition(owner, driver, "REMOVED"));
+    await transition(owner, driver, "REMOVING");
+    await assert.rejects(transition(driver, driver, "REMOVED"));
+    await assert.rejects(getDoc(doc(driver.db, "deviceCredentials", `${DEVICE}__${driver.uid}`)));
     await transition(owner, driver, "REMOVED");
     await assert.rejects(getDoc(secret));
     await seedAccess(owner, driver, "automatic-2", true);
-    assert.equal((await getDoc(ref)).data().revision, 5);
-    assert.equal((await getDoc(secret)).data().serial, 4);
+    assert.equal((await getDoc(ref)).data().revision, 6);
+    assert.equal((await getDoc(secret)).data().serial, 5);
     await transition(driver, driver, "LEFT");
     await assert.rejects(getDoc(secret));
   });
@@ -192,7 +196,7 @@ describe("DriveAlert device ownership and sandbox access", () => {
     });
     assert(recovery.ok, await recovery.text());
     await assert.rejects(transition(driver, driver, "LEFT"));
-    await assert.rejects(transition(owner, driver, "REMOVED"));
+    await assert.rejects(transition(owner, driver, "REMOVING"));
     await assert.rejects(getDoc(doc(owner.db, "deviceRetirements", DEVICE)));
     await assert.rejects(getDoc(doc(driver.db, "deviceRetirements", DEVICE)));
   });
@@ -240,6 +244,10 @@ describe("DriveAlert device ownership and sandbox access", () => {
     await assert.rejects(transition(driver, driver, "ACTIVE"));
     await seedAccess(owner, driver, "activation-2"); await transition(driver, driver, "ACTIVE");
     assert.equal((await getDoc(doc(driver.db, "deviceCredentials", `${DEVICE}__${driver.uid}`))).data().serial, 3);
+    await assert.rejects(transition(owner, driver, "REMOVED"));
+    await transition(owner, driver, "REMOVING");
+    await assert.rejects(transition(driver, driver, "REMOVED"));
+    await assert.rejects(getDoc(doc(driver.db, "deviceCredentials", `${DEVICE}__${driver.uid}`)));
     await transition(owner, driver, "REMOVED");
     await assert.rejects(getDoc(doc(driver.db, "deviceCredentials", `${DEVICE}__${driver.uid}`)));
     await assert.rejects(transition(driver, driver, "ACTIVE"));

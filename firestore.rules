@@ -297,7 +297,7 @@ service cloud.firestore {
           'status', 'revision', 'targetConnectionCode', 'requestedAt', 'acceptedAt', 'endedAt', 'billingMode', 'demoActivationId'])
         && d.deviceId is string && canonicalDevice(d.deviceId) && d.ownerUserId is string && d.driverUserId is string
         && d.ownerUserId != d.driverUserId && d.ownerDisplayName is string && d.driverDisplayName is string && d.deviceDisplayName is string
-        && d.status in ['PENDING', 'ACTIVE', 'DECLINED', 'CANCELLED', 'REMOVED', 'LEFT']
+        && d.status in ['PENDING', 'ACTIVE', 'DECLINED', 'CANCELLED', 'REMOVING', 'REMOVED', 'LEFT']
         && d.revision is int && d.revision > 0 && d.targetConnectionCode is string
         && d.requestedAt is timestamp && (d.acceptedAt == null || d.acceptedAt is timestamp)
         && (d.endedAt == null || d.endedAt is timestamp) && d.billingMode in ['SIMULATED', 'MAYA_SANDBOX']
@@ -328,7 +328,10 @@ service cloud.firestore {
                   || (resource.data.status == 'ACTIVE' && request.resource.data.status == 'LEFT')))
               || (request.auth.uid == resource.data.ownerUserId && ownsDevice(resource.data.deviceId)
                 && ((resource.data.status == 'PENDING' && request.resource.data.status == 'CANCELLED')
-                  || (resource.data.status == 'ACTIVE' && request.resource.data.status == 'REMOVED'))))));
+                  || (resource.data.status == 'ACTIVE' && request.resource.data.status ==
+                    (get(/databases/$(database)/documents/deviceOwnership/$(resource.data.deviceId)).data.get('onlineManaged', false)
+                      ? 'REMOVED' : 'REMOVING'))
+                  || (resource.data.status == 'REMOVING' && request.resource.data.status == 'REMOVED'))))));
       allow delete: if false;
     }
     match /users/{ownerUid}/deviceSubscriptionEvents/{activationId} {

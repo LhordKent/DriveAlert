@@ -11,7 +11,9 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.CancellationException
+import com.lhordkent.drivealert.data.device.DeviceDriverMembership
 import com.lhordkent.drivealert.data.device.DeviceIdentity
+import com.lhordkent.drivealert.device.DeviceCredentialCrypto
 import com.lhordkent.drivealert.data.device.DeviceRetirementRepository
 import com.lhordkent.drivealert.data.device.DeviceRegistration
 import com.lhordkent.drivealert.data.device.RetirementReceipt
@@ -50,7 +52,7 @@ class WifiProvisioningViewModel(application: Application) : AndroidViewModel(app
         if (credentials.saveSession(uid, id, token, additionalDriver = !credential.owner && !credential.delegatedPrimary)) {
             mutableAdditionalDriverNotice.value = id
         }
-    }, revocationProvider = {
+    }, onRemovalConfirmed = ::finishRemoval, revocationProvider = {
         val uid = authorizedAccount
         val id = selectedCredential?.deviceId
         if (uid != null && id != null) credentials.revocations(uid, id) else emptyList()
@@ -59,6 +61,8 @@ class WifiProvisioningViewModel(application: Application) : AndroidViewModel(app
     private val recoveryStore = BleSetupRecoveryStore(application)
     private val access = (application as DriveAlertApplication).container.deviceAccessRepository
     private val retirement = DeviceRetirementRepository()
+    private val mutableRemoval = MutableStateFlow<DeviceDriverMembership?>(null)
+    val removal = mutableRemoval.asStateFlow()
     private val mutableRetirementRequest = MutableStateFlow<RetirementRequest?>(null)
     val retirementRequest = mutableRetirementRequest.asStateFlow()
     private var receipt: RetirementReceipt? = null
@@ -85,6 +89,7 @@ class WifiProvisioningViewModel(application: Application) : AndroidViewModel(app
         generation++
         authorizationJob?.cancel()
         mutableAuthorization.value = DeviceSetupAuthorization()
+        mutableRemoval.value = null
         boundDriverUserId = userId
         driverUserId = userId
         mutableState.value = ProvisioningState()
@@ -96,13 +101,47 @@ class WifiProvisioningViewModel(application: Application) : AndroidViewModel(app
         client.startScan(recoveryStore.load(driverUserId))
     }
 
+    fun beginRemoval(member: DeviceDriverMembership) {
+        if (member.ownerUserId != driverUserId || member.status != "REMOVING") return
+        retry()
+        mutableRetirementRequest.value = null
+        mutableRemoval.value = member
+    }
+
+    private fun finishRemoval() {
+        val member = mutableRemoval.value ?: return
+        val uid = authorizedAccount ?: return
+        val expected = generation
+        client.retry()
+        mutableAuthorization.value = DeviceSetupAuthorization(checking = true)
+        authorizationJob = viewModelScope.launch {
+            try {
+                access.transition(uid, member.id, "REMOVED", member.revision)
+                if (expected != generation || mutableRemoval.value != member) return@launch
+                mutableRemoval.value = null
+                mutableAuthorization.value = DeviceSetupAuthorization(
+                    notice = "The camera confirmed removal. ${member.driverDisplayName} can no longer connect."
+                )
+            } catch (error: Exception) {
+                if (error is CancellationException && error !is kotlinx.coroutines.TimeoutCancellationException) throw error
+                if (expected == generation && mutableRemoval.value == member) {
+                    mutableAuthorization.value = DeviceSetupAuthorization(
+                        message = "The camera blocked this driver. Go online and refresh Driver Management to check whether removal finished."
+                    )
+                }
+            }
+        }
+    }
+
     fun beginRetirement(request: RetirementRequest) {
         retry()
+        mutableRemoval.value = null
         mutableRetirementRequest.value = request
     }
 
-    fun exitRetirement() {
-        if (mutableRetirementRequest.value == null) return
+    fun exitDriverAction() {
+        if (mutableRetirementRequest.value == null && mutableRemoval.value == null) return
+        mutableRemoval.value = null
         mutableRetirementRequest.value = null
         retry()
     }
@@ -112,6 +151,11 @@ class WifiProvisioningViewModel(application: Application) : AndroidViewModel(app
         val uid = driverUserId ?: return
         val expected = generation
         val canonical = DeviceIdentity.canonical(deviceId) ?: return
+        val removal = mutableRemoval.value
+        if (removal != null && removal.deviceId != canonical) {
+            mutableAuthorization.value = DeviceSetupAuthorization(message = "Select ${removal.deviceDisplayName} to finish removal.")
+            return
+        }
         val retirementRequest = mutableRetirementRequest.value
         if (retirementRequest != null && retirementRequest.deviceId != canonical) {
             mutableAuthorization.value = DeviceSetupAuthorization(message = "Select ${retirementRequest.deviceName} to finish retirement.")
@@ -122,6 +166,24 @@ class WifiProvisioningViewModel(application: Application) : AndroidViewModel(app
         mutableAuthorization.value = DeviceSetupAuthorization(deviceId, name, checking = true)
         authorizationJob = viewModelScope.launch {
             try {
+                if (removal != null) {
+                    val overview = access.refresh(uid)
+                    if (expected != generation || mutableRemoval.value != removal) return@launch
+                    val pending = overview.managed.singleOrNull { it.id == removal.id }
+                    if (pending?.status != "REMOVING" || pending.revision != removal.revision ||
+                        pending.ownerUserId != uid || pending.driverUserId != removal.driverUserId) {
+                        mutableRemoval.value = null
+                        mutableAuthorization.value = DeviceSetupAuthorization(message = "Access changed. Refresh Driver Management before continuing.")
+                        return@launch
+                    }
+                    selectedCredential = credentials.load(uid, canonical)?.takeIf { it.owner }
+                        ?: error("Connect as the primary driver to finish removal.")
+                    authorizedAccount = uid
+                    val target = DeviceCredentialCrypto.accountId(pending.driverUserId) to (pending.revision - 2)
+                    check(target.second > 0)
+                    client.connect(deviceId, target)
+                    return@launch
+                }
                 if (retirementRequest != null || !access.allowedOffline(uid, canonical)) access.refresh(uid)
                 if (expected != generation) return@launch
                 if (access.allowed(uid, canonical)) {

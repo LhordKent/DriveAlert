@@ -108,7 +108,7 @@ class DeviceAccessRepository(
         for (member in managed.documents) {
             val status = member.getString("status")
             val revision = requireNotNull(member.getLong("revision"))
-            val serial = revision - when (status) { "PENDING" -> 0; "REMOVED", "LEFT" -> 2; else -> 1 }
+            val serial = revision - when (status) { "PENDING" -> 0; "REMOVING", "REMOVED", "LEFT" -> 2; else -> 1 }
             val floor = if (status in listOf("PENDING", "ACTIVE")) serial - 1 else serial
             credentials.setRevocation(uid, requireNotNull(member.getString("deviceId")),
                 com.lhordkent.drivealert.device.DeviceCredentialCrypto.accountId(requireNotNull(member.getString("driverUserId"))), floor.coerceAtLeast(0))
@@ -153,19 +153,31 @@ class DeviceAccessRepository(
         refresh(uid)
     }
 
-    suspend fun transition(uid: String, id: String, next: String) = online(uid) {
-        require(next in listOf("ACTIVE", "DECLINED", "CANCELLED", "REMOVED", "LEFT"))
+    suspend fun transition(uid: String, id: String, next: String, expectedRevision: Long? = null) = online(uid) {
+        require(next in listOf("ACTIVE", "DECLINED", "CANCELLED", "REMOVING", "REMOVED", "LEFT"))
         val ref = firestore.collection("deviceDriverAccess").document(id)
         firestore.runTransaction { tx ->
             val current = tx.get(ref)
             val status = current.getString("status")
             check(current.getString("ownerUserId") == uid || current.getString("driverUserId") == uid)
+            val revision = requireNotNull(current.getLong("revision"))
+            if (expectedRevision != null) {
+                check(revision == expectedRevision || (status == next && revision == expectedRevision + 1)) {
+                    "Driver access changed. Refresh and try again."
+                }
+            }
             if (status != next) {
                 val owner = current.getString("ownerUserId") == uid
-                val valid = if (owner) (status == "PENDING" && next in listOf("ACTIVE", "CANCELLED")) || (status == "ACTIVE" && next == "REMOVED")
-                    else (status == "PENDING" && next in listOf("ACTIVE", "DECLINED")) || (status == "ACTIVE" && next == "LEFT")
+                val valid = if (owner) {
+                    when (status) {
+                        "PENDING" -> next in listOf("ACTIVE", "CANCELLED")
+                        "ACTIVE" -> next == "REMOVING" || (next == "REMOVED" && expectedRevision == null)
+                        "REMOVING" -> next == "REMOVED" && expectedRevision == revision
+                        else -> false
+                    }
+                } else (status == "PENDING" && next == "DECLINED") || (status == "ACTIVE" && next == "LEFT") || (status == "PENDING" && next == "ACTIVE")
                 check(valid) { "This invitation changed. Refresh and try again." }
-                tx.update(ref, mapOf("status" to next, "revision" to (requireNotNull(current.getLong("revision")) + 1),
+                tx.update(ref, mapOf("status" to next, "revision" to (revision + 1),
                     (if (next == "ACTIVE") "acceptedAt" else "endedAt") to FieldValue.serverTimestamp()))
             }
         }.await()
